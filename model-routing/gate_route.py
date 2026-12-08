@@ -2,9 +2,9 @@
 Gate model routing with Warm Winter — is the cheap model trustworthy enough for
 this call, or should you escalate to the expensive one?
 
-This is the cost recipe: on the verified compute cell, the cheap model keeps ~95%
-of the quality at 57% of the cost. The gate decides per call; you report whether
-the answer held, and the cell sharpens.
+Historical reference backtests measured ~95% of the quality at 57% of the cost.
+Measure quality and cost on your own workload. Consult the Gate per call and
+report whether the answer held. The server records the outcome as a weak self-report.
 
     pip install warmwinter
 """

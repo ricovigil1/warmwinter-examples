@@ -3,9 +3,9 @@
 
     WARMWINTER_API_KEY=ww_... python check_progress.py
 
-Prints every cell the gate is tracking for your key, newest signal first, with the
-one number that matters per cell: n (resolved outcomes) and its state. Cells need
-n>=30 + good calibration to reach `verified` (when the gate will `act` on its own).
+Prints cell states, reliability, and n (resolved outcomes). The bar shows the
+baseline coverage floor of 30. High-stakes decisions require at least 150
+resolved outcomes. Qualification also requires calibration, resolution, and freshness.
 No LLM, effectively free — it's a read.
 """
 import os
@@ -34,7 +34,7 @@ def row(c):
     state = c.get("state", "?")
     rel = c.get("reliability")
     rel = f"{rel:.3f}" if isinstance(rel, (int, float)) else "—"
-    # how far to verified: needs n>=30
+    # Show progress toward the baseline coverage floor.
     bar = min(int(n), 30)
     prog = "#" * (bar // 2) + "." * ((30 - bar) // 2)
     return f"  {dt:<16} n={n:<4} {state:<11} reliability={rel:<7} [{prog}] {min(n,30)}/30"
@@ -48,7 +48,8 @@ else:
 
 verified_live = sum(1 for c in live if c.get("state") == "verified")
 print(f"\n  {len(live)} live cell(s); {verified_live} verified. "
-      f"Flip WW_GATE_MODE=enforce once the ones you care about reach 'verified'.")
+      "'verified' is a cell state. Before enabling WW_GATE_MODE=enforce, "
+      "check current qualification, independent evidence, and execution authority.")
 
 print("\n=== shared backtest SEED cells (every account starts with these) ===")
 for c in sorted(seed, key=lambda c: c.get("prediction_type", "")):

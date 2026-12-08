@@ -1,18 +1,18 @@
 # Gate a Claude Code agent through Warm Winter
 
-Let an AI coding agent decide *for itself* which of its actions are safe to run
-unattended — and earn that autonomy from real outcomes, instead of asking you to
-approve everything forever.
+Consult the Warm Winter Gate before Claude Code runs a tool. Start in shadow mode
+to observe the Gate's verdicts and report tool outcomes.
 
 ## How it works
 
-A `PreToolUse` hook fires before every tool call. It asks the Warm Winter gate
-`act | escalate | abstain`, which maps to Claude Code's `allow | ask | ask`:
+A `PreToolUse` hook fires before each configured tool call. It asks the Warm Winter
+Gate for a verdict. In enforce mode, the hook maps `act | escalate | abstain` to
+Claude Code's `allow | ask | ask`.
 
 ```
 agent wants to run a tool
   → PreToolUse hook → POST /api/v1/gate/decide { decision_type, stakes, ... }
-       act      → allow   (run autonomously)
+       act      → allow
        escalate → ask     (check with you)
        abstain  → ask     ("no grounded signal here — you decide")
   → tool runs → PostToolUse hook → POST /api/v1/gate/outcome (success/failure)
@@ -22,7 +22,12 @@ agent wants to run a tool
 At **cold start every cell is ungrounded.** So don't let the gate steer yet — start
 in **shadow mode** (the default): the hook *records* every decision and outcome but
 emits no permission decision, leaving Claude Code's normal allow/ask flow untouched.
-**Tool outcomes alone are weak evidence.** There is no fixed calendar threshold for becoming verified. Do not flip `WW_GATE_MODE=enforce` merely because one or two weeks have passed or a CI script posted an outcome. Independent evidence provenance, current cell qualifications and the available execution authority must be checked separately.
+The server treats caller outcomes as weak self-reports. `verified` is a
+cell state that can reflect weak or legacy evidence. Cell qualification requires
+coverage, calibration, resolution, and freshness. The coverage floor is 30 resolved
+outcomes, or 150 for high-stakes decisions. Before enabling `WW_GATE_MODE=enforce`,
+check current cell qualification and independently authenticated evidence for the
+actions in scope, and confirm execution authority for those actions separately.
 
 ## Setup — one command
 
@@ -41,15 +46,14 @@ secret on your clipboard.
 `PreToolUse`/`PostToolUse` hooks into your `.claude/settings.json`, and sets the key +
 shadow mode. It's idempotent (safe to re-run) and keeps the key out of git for project
 scope. **Restart Claude Code afterward** so it loads the settings, then just code —
-watch the frontier fill with `python check_progress.py`. Flip `WW_GATE_MODE=enforce`
-once the cells you care about reach `verified`.
+inspect cell states and coverage with `python check_progress.py`.
 
 <details><summary>Manual setup (if you'd rather not run the installer)</summary>
 
 1. `pip install warmwinter`; mint a key at `/api/v1/gate/keys`; export `WARMWINTER_API_KEY`.
    (Hosted API `https://api.warmwinter.io`; override with `WARMWINTER_BASE_URL`.)
 2. Merge `settings.snippet.json` into your `.claude/settings.json` (fix the path).
-3. Leave `WW_GATE_MODE` unset (= shadow); flip to `enforce` when ready.
+3. Leave `WW_GATE_MODE` unset for shadow mode.
 </details>
 
 ## Honesty notes (read these)
@@ -59,22 +63,21 @@ once the cells you care about reach `verified`.
   "spend more compute".
 - **Fails open:** if the gate is unreachable the hook never blocks or rubber-stamps —
   in `enforce` it returns `ask`; in `shadow` it stays invisible (your normal flow runs).
-- **Weak vs. strong labels:** `post` reports a *weak* label (did the tool error?).
-  That's appropriate for `file_edit`/`shell_cmd`, where the exit is the immediate
-  result. A successful `git_push`, `pr_merge`, or `deploy` command does **not** prove
-  the revision was good, so those decisions stay open until a strong verifier closes
-  them by commit SHA:
-  - **push → CI:** the legacy by-reference recipe [`strong_label_ci.yml`](strong_label_ci.yml) reports a **caller-asserted weak outcome** until a separately authenticated protected observer qualifies the evidence; you can copy it into
-    `.github/workflows/warmwinter-strong-label.yml` and name your real CI workflow;
-  - **merge → verifier:** run [`verify_and_label.py`](verify_and_label.py) with the
-    repository's required smoke/build command;
-  - **deploy → live health:** run [`deploy_health_label.py`](deploy_health_label.py)
-    after deploy; it requires the target commit to be live and stable.
+- **Outcome reports** from `post` capture tool exit for actions such as `file_edit`
+  and `shell_cmd`. The hook leaves `git_push`, `pr_merge`, and `deploy` decisions
+  open for later reports by commit SHA. The server records all three recipes'
+  reports as weak self-reports.
+  - For **push CI**, copy the legacy [`strong_label_ci.yml`](strong_label_ci.yml) into
+    `.github/workflows/warmwinter-strong-label.yml` and name your CI workflow.
+  - For a **merge smoke test**, run [`verify_and_label.py`](verify_and_label.py) with the
+    repository's required smoke/build command.
+  - For **deploy health**, run [`deploy_health_label.py`](deploy_health_label.py)
+    after deploy. By default, it checks that the target commit is live and stable.
 
   These paths pass `decision_type` as well as the SHA, so push, merge, and deploy
-  decisions for one revision cannot cross-resolve. Matching SHA and bearer key proves a join, **not independent CI/deploy provenance**. Don't grant
-  autonomy on "was this the *right* change" (needs human review) until you've got a
-  strong signal for it.
+  decisions for one revision stay distinct. The SHA and key identify which decision
+  the caller report joins. Strong CI/deploy evidence requires a separately
+  authenticated protected observer.
 - **Confidence:** the hook cannot read the model's internal confidence. It derives a
   varying prior from observable action features instead of sending one constant for
   every call; real outcomes still recalibrate that prior. A deeper integration can

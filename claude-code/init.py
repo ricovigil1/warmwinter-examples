@@ -9,8 +9,9 @@ the PreToolUse/PostToolUse hooks into settings.json, set the key + shadow mode) 
     python init.py --key ww_xxx --scope project    # only this repo
     python init.py --key ww_xxx --dry-run          # show what it would write, change nothing
 
-Mint a key first at https://www.warmwinter.io (or /api/v1/gate/keys). Defaults to SHADOW
-mode (observe only — records cells, never blocks); flip to enforce later once cells verify.
+Mint a key first at https://www.warmwinter.io (or /api/v1/gate/keys). Defaults to shadow
+mode (observe only). Before enabling enforce, check current cell qualification,
+independently authenticated evidence, and execution authority.
 Restart Claude Code afterward so it loads the new settings.
 """
 from __future__ import annotations

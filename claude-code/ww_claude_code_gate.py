@@ -6,20 +6,19 @@ Wire this as BOTH a PreToolUse and a PostToolUse hook (see settings.snippet.json
   pre  : before a tool runs, ask the gate act | escalate | abstain
          → maps to Claude Code's allow | ask | ask, and the agent proceeds,
            asks you, or backs off accordingly.
-  post : after the tool runs, report the outcome so the cell calibrates and
-         earns (or loses) autonomy over time.
+  post : after the tool runs, report its outcome. The server records caller
+         outcomes as weak self-reports.
 
 Cost note: /gate/decide has no LLM in it — it's a calibrated-cell lookup, so this
 is effectively free against your own deployment. `escalate` means "ask the human",
 not "spend more compute".
 
 Modes (WW_GATE_MODE):
-  shadow  — OBSERVE ONLY (recommended for the first ~2 weeks). Records every decision
-            and outcome so cells calibrate, but emits NO permission decision: Claude
-            Code's normal allow/ask flow runs untouched. Zero friction, same live
-            cells. Use this to warm cold cells before you let the gate steer.
-  enforce — the gate's verdict drives Claude Code: act→allow, escalate/abstain→ask.
-            Flip to this once cells you care about have verified.
+  shadow  — records decisions and outcomes while Claude Code handles permissions.
+  enforce — maps the Gate verdict to Claude Code permissions (act→allow,
+            escalate/abstain→ask). Before enabling, check current cell
+            qualification, independent evidence, and execution authority.
+            `verified` is a cell state and can reflect weak or legacy evidence.
   (default: shadow — safe.)
 
 Env:  WARMWINTER_API_KEY   (mint at /api/v1/gate/keys)
@@ -41,12 +40,10 @@ STATE = os.path.join(tempfile.gettempdir(), "ww_gate_decisions.json")
 DOMAIN = "agent_ops"
 MODE = os.environ.get("WW_GATE_MODE", "shadow").lower()   # shadow (observe) | enforce
 
-# Types whose REAL outcome arrives later, from elsewhere (CI, a health check) — not
-# from the tool's own exit code. We leave these OPEN in `post` so the strong label
-# can resolve them by commit SHA via /gate/outcome/by-ref. Weak-labeling them on
-# tool-exit would cement "the push didn't error" before CI ever reports, and
-# /outcome is idempotent — the first (weak) label wins. So: don't weak-label these.
-STRONG_LABEL_TYPES = {"git_push", "pr_merge", "deploy"}
+# Leave these decisions open for later CI or health reports by commit SHA.
+# The first outcome wins, so skip the immediate tool-exit report for these types.
+# The server records caller submissions to /gate/outcome/by-ref as weak self-reports.
+DEFERRED_OUTCOME_TYPES = {"git_push", "pr_merge", "deploy"}
 
 
 def _repo_dir_from_cmd(command: str):
@@ -55,8 +52,7 @@ def _repo_dir_from_cmd(command: str):
     cwd is the Claude Code session dir — frequently NOT the repo being pushed (and
     often not a repo at all). So parse the target dir out of the command instead of
     trusting the hook's cwd. Without this, HEAD resolves to nothing, the decision is
-    minted with no commit_sha, and CI can never join back to it via /outcome/by-ref —
-    the git_push cell can then never verify."""
+    minted with no commit_sha, and CI can never join back to it via /outcome/by-ref."""
     m = (re.search(r'git\s+-C\s+("[^"]+"|\'[^\']+\'|\S+)', command or "")
          or re.search(r'(?:^|;|&&|\|\|)\s*cd\s+("[^"]+"|\'[^\']+\'|\S+)', command or ""))
     if not m:
@@ -84,10 +80,6 @@ def _head_sha(command: str = ""):
 
 
 # ── classify a tool call into (decision_type, stakes, confidence) ────────────────
-# Pick types with cheap, *strong* outcome labels so calibration stays honest
-# (CI pass, health check, typecheck) — this is how you sidestep the weak/strong
-# label problem for a first integration.
-#
 # Confidence is a predictor, not a constant. The weak-label outcome is "did the
 # tool error?", so `confidence` is an honest prior on P(this specific action exits
 # clean). It MUST vary with the action: a constant confidence puts every outcome in one
@@ -134,7 +126,7 @@ def _edit_confidence(tool_name: str, ti: dict) -> float:
 
 # Classify on what a segment actually INVOKES, not on substrings. `grep "git push"`,
 # `echo "run git push later"`, and `git commit -m "…git push…"` must NOT count as
-# pushes — a misclassified push opens a strong-label decision that never resolves
+# pushes — a misclassified push opens a decision that never resolves
 # (it has no CI), quietly polluting the git_push cell's coverage. So split into
 # pipeline/operator segments and inspect each segment's leading program.
 
@@ -206,11 +198,11 @@ def classify(tool_name: str, tool_input: dict):
         if merge is not None:
             return "pr_merge", "high", _pr_merge_confidence(merge)
         if any(_git_subcommand(s) == "push" for s in segs):
-            return "git_push", "high", 0.7          # strong label = CI result
+            return "git_push", "high", 0.7          # report the CI result later
         leads = [tuple(_lead_tokens(s)[:2]) for s in segs]
         if any(l in {("vercel", "deploy"), ("render", "deploy"), ("kubectl", "apply")}
                for l in leads):
-            return "deploy", "high", 0.65           # strong label = health check
+            return "deploy", "high", 0.65           # report the health check later
         low = raw.lower()
         if (any(_git_subcommand(s) == "reset" and "--hard" in s for s in segs)
                 or "rm -rf" in low or "drop table" in low or "--force" in low):
@@ -239,10 +231,10 @@ def pre(event):
         return observe() if MODE == "shadow" else emit("ask", "Warm Winter: no API key set.")
     tool_name, tool_input = event["tool_name"], event.get("tool_input", {})
     decision_type, stakes, conf = classify(tool_name, tool_input)
-    # Stamp the commit SHA so CI can resolve this exact decision later (strong label).
+    # Stamp the commit SHA so a later report can join this exact decision.
     # idempotency_key on the SHA makes a re-push of the same commit replay, not double-open.
     cmd_str = tool_input.get("command", "") if isinstance(tool_input, dict) else ""
-    sha = _head_sha(cmd_str) if decision_type in STRONG_LABEL_TYPES else None
+    sha = _head_sha(cmd_str) if decision_type in DEFERRED_OUTCOME_TYPES else None
     ctx = {"tool": tool_name, "mode": MODE}
     if sha:
         ctx["commit_sha"] = sha
@@ -286,11 +278,9 @@ def post(event):
     _save(book)
     if not decision_id:
         return
-    # Strong-label types are resolved LATER, by CI/health-check via /outcome/by-ref
-    # (see STRONG_LABEL_TYPES). Leave them OPEN — a weak tool-exit label here would
-    # win idempotently and the cell could never verify on the real result.
+    # Leave these decisions open for the later CI or health report.
     decision_type, _, _ = classify(tool_name, tool_input)
-    if decision_type in STRONG_LABEL_TYPES:
+    if decision_type in DEFERRED_OUTCOME_TYPES:
         return
     # WEAK label: did the tool error? Honest for types where the exit IS the outcome
     # (file_edit/shell_cmd/external_read).

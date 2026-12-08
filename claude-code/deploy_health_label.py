@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Strong-label a DEPLOY from a post-deploy health check.
+"""Report a post-deploy health check for a DEPLOY decision.
 
-The companion to the CI strong-label (strong_label_ci.yml). The Claude Code gate
-hook opens a `deploy` decision (left OPEN, stamped with the commit SHA) whenever the
-agent runs a deploy command. This script closes that loop with the STRONG label:
-did the new revision actually go live and stay healthy?
+The Claude Code gate hook leaves the `deploy` decision open with the commit SHA.
+This script reports whether the new revision went live and stayed healthy. The
+server records the caller outcome as `weak` and `self_reported`.
 
 What "healthy" means here (honest by construction):
   1. The deployed commit is ACTUALLY live — we poll /health until it reports the
