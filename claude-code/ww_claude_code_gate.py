@@ -96,40 +96,29 @@ def _head_sha(command: str = ""):
 # on real signal (read-only vs install vs search; Write vs Edit; search vs fetch) the cell
 # gets genuine discrimination (resolution); the gate's recalibrator then maps these priors
 # to true rates (calibration). These are deliberately NOT fit to the observed data — they're
-# domain priors the gate validates against outcomes. Treat these example values as
-# illustrative seeds and fit deployment-specific priors from honest outcome data.
+# domain priors the gate validates against outcomes. The values below are deliberately
+# coarse placeholders: fit deployment-specific priors from your own outcome data.
 
 def _shell_confidence(cmd: str) -> float:
-    """Honest prior that a shell command exits 0, from what the command actually is."""
+    """Example prior that a shell command exits 0, from what the command is.
+    Three coarse levels are enough to give the cell some resolution; fit your own."""
     c = cmd.strip().lower()
-    fragile = ("npm install", "npm ci", "pnpm", "yarn ", "pip install", "uv pip",
-               "apt ", "apt-get", "brew ", "curl ", "wget ", "git fetch", "git pull",
-               "git clone", "docker build", "docker run", "make ", "cargo build", "go build")
+    flaky = ("npm install", "npm ci", "pnpm", "yarn ", "pip install", "uv pip",
+             "apt ", "apt-get", "brew ", "curl ", "wget ", "git fetch", "git pull",
+             "git clone", "docker build", "docker run", "make ", "cargo build", "go build")
     read_only = ("ls", "pwd", "echo ", "cat ", "head ", "tail ", "wc ", "stat ",
                  "which ", "whoami", "date", "printenv", "git status", "git log",
                  "git diff", "git branch", "git remote", "git show", "cd ")
-    search_test = ("grep", "rg ", "find ", "pytest", "npm test", "go test", "jest",
-                   "ruff", "mypy", "tsc", "eslint", "test ", "[ ")
-    if any(k in c for k in fragile):                     # network / build — genuinely flaky
-        return 0.62
-    if any(c.startswith(k) for k in read_only):          # near-deterministic reads
-        return 0.97
-    if any(k in c for k in search_test):                 # exit nonzero by design (no match / fail)
-        return 0.74
-    return 0.88                                          # ordinary shell — usually fine
+    if any(k in c for k in flaky):                       # network / build
+        return 0.6
+    if any(c.startswith(k) for k in read_only):          # reads
+        return 0.9
+    return 0.8                                           # everything else
 
 
 def _edit_confidence(tool_name: str, ti: dict) -> float:
-    """P(a file edit applies clean). Write/create rarely errors; Edit can miss its
-    match, more so the longer/more numerous the match."""
-    if tool_name == "Write":
-        return 0.95
-    if tool_name == "NotebookEdit":
-        return 0.85
-    if tool_name == "MultiEdit":
-        return 0.80                                      # several matches, any can miss
-    old = ti.get("old_string") or ""                     # Edit: longer match = likelier miss
-    return 0.86 if len(old) <= 240 else 0.78
+    """Example prior that a file edit applies clean: writes rarely fail, edits can miss."""
+    return 0.9 if tool_name == "Write" else 0.8
 
 
 # Classify on what a segment actually INVOKES, not on substrings. `grep "git push"`,
@@ -176,21 +165,14 @@ def _is_pr_merge(segment: str) -> bool:
 
 
 def _pr_merge_confidence(segment: str) -> float:
-    """Prior on P(the merged revision clears its downstream checks).
-
-    This is deliberately feature-derived instead of a constant: auto-merge waits
-    for branch requirements, match-head-commit protects against a stale review,
-    while --admin explicitly bypasses protections. The realized CI/deploy outcome
-    remains the judge and recalibrates these priors over time.
-    """
+    """Example prior that the merged revision clears its downstream checks.
+    Bypassing protections lowers it; waiting on them raises it. CI recalibrates it."""
     toks = _lead_tokens(segment)
     if "--admin" in toks:
-        return 0.45
-    if "--match-head-commit" in toks:
-        return 0.86
-    if "--auto" in toks:
-        return 0.82
-    return 0.68
+        return 0.5
+    if "--match-head-commit" in toks or "--auto" in toks:
+        return 0.8
+    return 0.7
 
 
 def classify(tool_name: str, tool_input: dict):
@@ -198,7 +180,7 @@ def classify(tool_name: str, tool_input: dict):
         return "file_edit", "low", _edit_confidence(tool_name, tool_input)
     if tool_name in ("WebFetch", "WebSearch"):
         # WebSearch almost always returns; WebFetch can 404 / time out / redirect / 999.
-        return "external_read", "low", (0.93 if tool_name == "WebSearch" else 0.78)
+        return "external_read", "low", (0.9 if tool_name == "WebSearch" else 0.8)
     if tool_name == "Bash":
         raw = tool_input.get("command") or ""
         segs = _segments(raw)
