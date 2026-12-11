@@ -4,8 +4,9 @@
     WARMWINTER_API_KEY=ww_... python check_progress.py
 
 Prints every cell the gate is tracking for your key, newest signal first, with the
-one number that matters per cell: n (resolved outcomes) and its state. Cells need
-n>=30 + good calibration to reach `verified` (when the gate will `act` on its own).
+one number that matters per cell: n (resolved outcomes) and its state. A cell reaches
+`verified` (when the gate will `act` on its own) once its outcomes show it is
+calibrated, resolving, covered and fresh.
 No LLM, effectively free — it's a read.
 """
 import os
@@ -34,10 +35,7 @@ def row(c):
     state = c.get("state", "?")
     rel = c.get("reliability")
     rel = f"{rel:.3f}" if isinstance(rel, (int, float)) else "—"
-    # how far to verified: needs n>=30
-    bar = min(int(n), 30)
-    prog = "#" * (bar // 2) + "." * ((30 - bar) // 2)
-    return f"  {dt:<16} n={n:<4} {state:<11} reliability={rel:<7} [{prog}] {min(n,30)}/30"
+    return f"  {dt:<16} n={n:<6} {state:<11} reliability={rel}"
 
 print("\n=== YOUR live cells (from your own coding — this is the dogfood signal) ===")
 if live:
