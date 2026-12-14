@@ -1,29 +1,12 @@
 #!/usr/bin/env python3
-"""Gate a Claude Code agent's tool calls through Warm Winter.
+"""Observe supported Claude Code tool calls through Warm Winter in shadow mode.
 
-Wire this as BOTH a PreToolUse and a PostToolUse hook (see settings.snippet.json).
+PreToolUse requests an advisory Gate judgment and emits no permission decision
+in shadow mode. PostToolUse reports a tool result or leaves the decision open
+for a later caller report. Claude Code owns the permission flow.
 
-  pre  : before a tool runs, ask the gate act | escalate | abstain
-         → maps to Claude Code's allow | ask | ask, and the agent proceeds,
-           asks you, or backs off accordingly.
-  post : after the tool runs, report its outcome. The server records caller
-         outcomes as weak self-reports.
-
-Cost note: /gate/decide has no LLM in it — it's a calibrated-cell lookup, so this
-is effectively free against your own deployment. `escalate` means "ask the human",
-not "spend more compute".
-
-Modes (WW_GATE_MODE):
-  shadow  — records decisions and outcomes while Claude Code handles permissions.
-  enforce — maps the Gate verdict to Claude Code permissions (act→allow,
-            escalate/abstain→ask). Before enabling, check current cell
-            qualification, independent evidence, and execution authority.
-            `verified` is a cell state and can reflect weak or legacy evidence.
-  (default: shadow — safe.)
-
-Env:  WARMWINTER_API_KEY   (mint at /api/v1/gate/keys)
-      WARMWINTER_BASE_URL  (optional; defaults to the hosted API, api.warmwinter.io)
-      WW_GATE_MODE         (shadow | enforce; default shadow)
+See settings.snippet.json for the hook configuration. Set WARMWINTER_API_KEY
+and optionally WARMWINTER_BASE_URL (defaults to https://api.warmwinter.io).
 """
 import sys
 import os
@@ -38,12 +21,12 @@ from warmwinter import WarmWinter, WarmWinterError
 
 STATE = os.path.join(tempfile.gettempdir(), "ww_gate_decisions.json")
 DOMAIN = "agent_ops"
-MODE = os.environ.get("WW_GATE_MODE", "shadow").lower()   # shadow (observe) | enforce
+MODE = os.environ.get("WW_GATE_MODE", "shadow").lower()
 
-# Leave these decisions open for later CI or health reports by commit SHA.
-# The first outcome wins, so skip the immediate tool-exit report for these types.
-# The server records caller submissions to /gate/outcome/by-ref as weak self-reports.
-DEFERRED_OUTCOME_TYPES = {"git_push", "pr_merge", "deploy"}
+# These types use a later CI, merge check, or health result. Leave the decision
+# open because a tool-exit report would consume the outcome slot. The legacy
+# constant name does not describe evidence strength. Caller by-ref reports are weak.
+STRONG_LABEL_TYPES = {"git_push", "pr_merge", "deploy"}
 
 
 def _repo_dir_from_cmd(command: str):
@@ -52,7 +35,7 @@ def _repo_dir_from_cmd(command: str):
     cwd is the Claude Code session dir — frequently NOT the repo being pushed (and
     often not a repo at all). So parse the target dir out of the command instead of
     trusting the hook's cwd. Without this, HEAD resolves to nothing, the decision is
-    minted with no commit_sha, and CI can never join back to it via /outcome/by-ref."""
+    minted with no commit_sha, and CI cannot match it through /outcome/by-ref."""
     m = (re.search(r'git\s+-C\s+("[^"]+"|\'[^\']+\'|\S+)', command or "")
          or re.search(r'(?:^|;|&&|\|\|)\s*cd\s+("[^"]+"|\'[^\']+\'|\S+)', command or ""))
     if not m:
@@ -67,7 +50,7 @@ def _repo_dir_from_cmd(command: str):
 
 def _head_sha(command: str = ""):
     """The commit being pushed — the join key CI will report back on. Best-effort:
-    a hook must never crash, so any git failure just means no SHA (weak fallback).
+    a git failure leaves the SHA unset.
     Resolves HEAD in the repo the push runs in (see _repo_dir_from_cmd), not the
     hook's own cwd."""
     d = _repo_dir_from_cmd(command)
@@ -80,54 +63,36 @@ def _head_sha(command: str = ""):
 
 
 # ── classify a tool call into (decision_type, stakes, confidence) ────────────────
-# Confidence is a predictor, not a constant. The weak-label outcome is "did the
-# tool error?", so `confidence` is an honest prior on P(this specific action exits
-# clean). It MUST vary with the action: a constant confidence puts every outcome in one
-# calibration bin, which gives a cell zero resolution (no skill over the base rate) — so
-# it can never earn `verified`, and the gate is right to refuse it. By scoring each action
-# on real signal (read-only vs install vs search; Write vs Edit; search vs fetch) the cell
-# gets genuine discrimination (resolution); the gate's recalibrator then maps these priors
-# to true rates (calibration). These are deliberately NOT fit to the observed data — they're
-# domain priors the gate validates against outcomes. Treat these example values as
-# illustrative seeds and fit deployment-specific priors from honest outcome data.
+# These coarse example priors use observable action features to estimate
+# different outcomes, such as a shell exit or a later CI result. Evaluate their
+# calibration on comparable, resolved cases in your own workload.
 
 def _shell_confidence(cmd: str) -> float:
-    """Honest prior that a shell command exits 0, from what the command actually is."""
+    """Example prior that a shell command exits 0, from what the command is.
+    The three levels are illustrative."""
     c = cmd.strip().lower()
-    fragile = ("npm install", "npm ci", "pnpm", "yarn ", "pip install", "uv pip",
-               "apt ", "apt-get", "brew ", "curl ", "wget ", "git fetch", "git pull",
-               "git clone", "docker build", "docker run", "make ", "cargo build", "go build")
+    flaky = ("npm install", "npm ci", "pnpm", "yarn ", "pip install", "uv pip",
+             "apt ", "apt-get", "brew ", "curl ", "wget ", "git fetch", "git pull",
+             "git clone", "docker build", "docker run", "make ", "cargo build", "go build")
     read_only = ("ls", "pwd", "echo ", "cat ", "head ", "tail ", "wc ", "stat ",
                  "which ", "whoami", "date", "printenv", "git status", "git log",
                  "git diff", "git branch", "git remote", "git show", "cd ")
-    search_test = ("grep", "rg ", "find ", "pytest", "npm test", "go test", "jest",
-                   "ruff", "mypy", "tsc", "eslint", "test ", "[ ")
-    if any(k in c for k in fragile):                     # network / build — genuinely flaky
-        return 0.62
-    if any(c.startswith(k) for k in read_only):          # near-deterministic reads
-        return 0.97
-    if any(k in c for k in search_test):                 # exit nonzero by design (no match / fail)
-        return 0.74
-    return 0.88                                          # ordinary shell — usually fine
+    if any(k in c for k in flaky):                       # network / build
+        return 0.6
+    if any(c.startswith(k) for k in read_only):          # reads
+        return 0.9
+    return 0.8                                           # everything else
 
 
 def _edit_confidence(tool_name: str, ti: dict) -> float:
-    """P(a file edit applies clean). Write/create rarely errors; Edit can miss its
-    match, more so the longer/more numerous the match."""
-    if tool_name == "Write":
-        return 0.95
-    if tool_name == "NotebookEdit":
-        return 0.85
-    if tool_name == "MultiEdit":
-        return 0.80                                      # several matches, any can miss
-    old = ti.get("old_string") or ""                     # Edit: longer match = likelier miss
-    return 0.86 if len(old) <= 240 else 0.78
+    """Example prior that a file edit applies clean: writes rarely fail, edits can miss."""
+    return 0.9 if tool_name == "Write" else 0.8
 
 
 # Classify on what a segment actually INVOKES, not on substrings. `grep "git push"`,
 # `echo "run git push later"`, and `git commit -m "…git push…"` must NOT count as
-# pushes — a misclassified push opens a decision that never resolves
-# (it has no CI), quietly polluting the git_push cell's coverage. So split into
+# pushes — a misclassified push can open a decision that never receives a CI result
+# and distort the reported coverage. Split into
 # pipeline/operator segments and inspect each segment's leading program.
 
 def _segments(command: str):
@@ -168,21 +133,14 @@ def _is_pr_merge(segment: str) -> bool:
 
 
 def _pr_merge_confidence(segment: str) -> float:
-    """Prior on P(the merged revision clears its downstream checks).
-
-    This is deliberately feature-derived instead of a constant: auto-merge waits
-    for branch requirements, match-head-commit protects against a stale review,
-    while --admin explicitly bypasses protections. The realized CI/deploy outcome
-    remains the judge and recalibrates these priors over time.
-    """
+    """Example prior that the merged revision clears its downstream checks.
+    The estimate varies with command flags."""
     toks = _lead_tokens(segment)
     if "--admin" in toks:
-        return 0.45
-    if "--match-head-commit" in toks:
-        return 0.86
-    if "--auto" in toks:
-        return 0.82
-    return 0.68
+        return 0.5
+    if "--match-head-commit" in toks or "--auto" in toks:
+        return 0.8
+    return 0.7
 
 
 def classify(tool_name: str, tool_input: dict):
@@ -190,7 +148,7 @@ def classify(tool_name: str, tool_input: dict):
         return "file_edit", "low", _edit_confidence(tool_name, tool_input)
     if tool_name in ("WebFetch", "WebSearch"):
         # WebSearch almost always returns; WebFetch can 404 / time out / redirect / 999.
-        return "external_read", "low", (0.93 if tool_name == "WebSearch" else 0.78)
+        return "external_read", "low", (0.9 if tool_name == "WebSearch" else 0.8)
     if tool_name == "Bash":
         raw = tool_input.get("command") or ""
         segs = _segments(raw)
@@ -198,11 +156,11 @@ def classify(tool_name: str, tool_input: dict):
         if merge is not None:
             return "pr_merge", "high", _pr_merge_confidence(merge)
         if any(_git_subcommand(s) == "push" for s in segs):
-            return "git_push", "high", 0.7          # report the CI result later
+            return "git_push", "high", 0.7          # later CI result
         leads = [tuple(_lead_tokens(s)[:2]) for s in segs]
         if any(l in {("vercel", "deploy"), ("render", "deploy"), ("kubectl", "apply")}
                for l in leads):
-            return "deploy", "high", 0.65           # report the health check later
+            return "deploy", "high", 0.65           # later health result
         low = raw.lower()
         if (any(_git_subcommand(s) == "reset" and "--hard" in s for s in segs)
                 or "rm -rf" in low or "drop table" in low or "--force" in low):
@@ -221,8 +179,7 @@ def _ww():
 
 
 def _no_key() -> bool:
-    """A hook fires on every tool call — never crash if the key isn't set. Stay
-    invisible in shadow; defer to the human in enforce."""
+    """Check whether a Gate credential is available."""
     return not os.environ.get("WARMWINTER_API_KEY")
 
 
@@ -231,10 +188,10 @@ def pre(event):
         return observe() if MODE == "shadow" else emit("ask", "Warm Winter: no API key set.")
     tool_name, tool_input = event["tool_name"], event.get("tool_input", {})
     decision_type, stakes, conf = classify(tool_name, tool_input)
-    # Stamp the commit SHA so a later report can join this exact decision.
+    # Attach the commit SHA so a later CI or health report can join the decision.
     # idempotency_key on the SHA makes a re-push of the same commit replay, not double-open.
     cmd_str = tool_input.get("command", "") if isinstance(tool_input, dict) else ""
-    sha = _head_sha(cmd_str) if decision_type in DEFERRED_OUTCOME_TYPES else None
+    sha = _head_sha(cmd_str) if decision_type in STRONG_LABEL_TYPES else None
     ctx = {"tool": tool_name, "mode": MODE}
     if sha:
         ctx["commit_sha"] = sha
@@ -243,23 +200,23 @@ def pre(event):
             domain=DOMAIN, decision_type=decision_type, stated_confidence=conf,
             stakes=stakes, candidate_action=tool_name, context=ctx,
             idempotency_key=(f"{decision_type}:{sha}" if sha else None),
-            on_ungrounded="escalate",   # no signal yet → ask the human, never fake it
+            on_ungrounded="escalate",   # ask Gate for an escalate verdict when ungrounded
         )
     except WarmWinterError:
-        # fail OPEN — never let a gate outage block or rubber-stamp work. In shadow we
-        # stay invisible (no decision); in enforce we defer to the human ("ask").
+        # In shadow, an unavailable Gate leaves Claude Code permissions untouched.
         return observe() if MODE == "shadow" else emit("ask", "Warm Winter unreachable — deferring to you.")
 
-    # remember the decision so `post` can close the loop and the cell calibrates
+    # Keep the decision ID for PostToolUse outcome reporting.
     book = _load()
     book[_key(tool_name, tool_input)] = d.decision_id
     _save(book)
 
     # shadow: record only — emit NO permission decision, so Claude Code's normal
-    # allow/ask flow is untouched. The cell still learns from the outcome.
+    # allow/ask flow is untouched.
     if MODE == "shadow":
         return observe()
 
+    # Legacy permission mapping outside the public advisory integration.
     verdict_to_decision = {"act": "allow", "escalate": "ask", "abstain": "ask"}
     reason = f"gate: {d.verdict} · cell {d.cell_state}"
     if d.calibrated_confidence is not None:
@@ -278,12 +235,12 @@ def post(event):
     _save(book)
     if not decision_id:
         return
-    # Leave these decisions open for the later CI or health report.
+    # Leave deferred decisions open for a later caller report by commit SHA.
+    # Reporting tool exit here would use the outcome slot.
     decision_type, _, _ = classify(tool_name, tool_input)
-    if decision_type in DEFERRED_OUTCOME_TYPES:
+    if decision_type in STRONG_LABEL_TYPES:
         return
-    # WEAK label: did the tool error? Honest for types where the exit IS the outcome
-    # (file_edit/shell_cmd/external_read).
+    # Report the immediate tool response as a weak caller outcome.
     resp = event.get("tool_response", {})
     errored = bool(resp.get("error")) if isinstance(resp, dict) else False
     try:

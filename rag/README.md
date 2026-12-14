@@ -1,20 +1,11 @@
-# RAG grounding gate
+# Advisory judgment for retrieval grounding
 
-Is the retrieval grounded enough to answer, or should the model **abstain** instead
-of guessing? Targets the classic RAG failure: a confident answer built on thin or
-irrelevant context.
+[gate_rag.py](gate_rag.py) asks Gate for an advisory judgment based on the
+caller's retrieval-confidence signal. The example withholds the proposed answer
+on non-`act` verdicts. Your application owns the release of an answer and any
+fallback or review path.
 
-- **`gate_rag.py`** — `decide(domain="rag", decision_type="rag_answer",
-  on_ungrounded="abstain")`. On an ungrounded cell it returns abstain, and you
-  answer "I don't know" rather than hallucinate. Runs as a toy demo.
-
-```python
-d = ww.decide(domain="rag", decision_type="rag_answer",
-              stated_confidence=retrieval_score(hits), on_ungrounded="abstain")
-answer = generate(q, hits) if d.verdict == "act" else "I don't know that yet."
-ww.outcome(d.decision_id, "success" if not user_corrected else "failure")
-```
-
-The outcome signal is a correction / thumbs-down / eval. Honest "I don't know"
-beats confident-wrong — and the cell learns which questions your retrieval can
-actually ground.
+Report an outcome when an evaluation, correction, or other defined criterion
+establishes what happened for the original proposal. An ordinary report is weak
+caller evidence. Keep an unknown result pending. The toy demo uses placeholder
+retrieval and generation callbacks and requires a Gate key for its decision request.

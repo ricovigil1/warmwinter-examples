@@ -1,19 +1,10 @@
-# Warm Winter — caller-reported CI outcome
-# =======================================
-# Drop this in your repo at .github/workflows/warmwinter-strong-label.yml.
+# Report a completed CI result for a git_push decision by commit SHA.
+# The server records this report as weak and self_reported.
+# A separately authenticated protected observer is required for independent CI evidence.
 #
-# The Claude Code gate hook (ww_claude_code_gate.py) records a `git_push` decision
-# and stamps it with the commit SHA, then leaves it OPEN. When CI finishes, this
-# workflow reports its result for that commit. The server records the caller
-# outcome as weak and self_reported. Strong CI evidence requires a separately
-# authenticated protected observer.
-#
-# Setup (once):
-#   1. Add a repo secret WARMWINTER_API_KEY  (mint at /api/v1/gate/keys, scope: gate).
-#   2. Set `workflows:` below to the NAME of your existing build/test workflow.
-#
-# It reports success ONLY on a green run; anything else (failure/cancelled/timed_out)
-# is a failure label — an honest negative is exactly what the cell needs to calibrate.
+# For caller reporting, place this in .github/workflows, configure
+# WARMWINTER_API_KEY, and set workflows to the existing CI workflow name.
+# The identifier below is retained for compatibility.
 name: warmwinter-strong-label
 
 on:

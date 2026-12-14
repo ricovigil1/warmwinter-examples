@@ -1,30 +1,33 @@
-# Tool-call gate
+# Advisory judgment for tool calls
 
-Should an agent execute this tool call, or stop and ask a human? Stakes scale with
-**reversibility** — a read is cheap to be wrong about; an irreversible write
-(refund, delete, send, post) is not, so the gate abstains rather than guess.
-
-## Files
-
-- **`gate_tool.py`** — framework-agnostic `guarded_call(...)` wrapper: gate →
-  execute the chosen path → report the outcome. Runs as a toy demo out of the box.
-- **`langgraph_tool.py`** — a `gated(tool)` helper for LangGraph / LangChain that
-  wraps any tool so the agent can't fire a high-stakes action ungrounded.
-
-## The pattern
+Assess a proposed tool call before your application considers execution. Use
+higher stakes for consequential calls such as sending a refund. Validate tool
+arguments, permissions and approvals in the caller's executor. This example uses
+the replay indicator in SDK 0.3.1.
 
 ```python
-d = ww.decide(domain="agent", decision_type=f"tool:{name}",
-              stated_confidence=conf,
-              stakes="high" if irreversible else "medium",
-              on_ungrounded="abstain")
-if d.verdict == "act":
-    result = run(name, args)
-    ww.outcome(d.decision_id, "success" if ok(result) else "failure")
+d = ww.decide(domain="agent", decision_type="tool:issue_refund",
+              stated_confidence=confidence, stakes="high",
+              on_ungrounded="abstain", idempotency_key=proposal_id)
+if d.replayed:
+    disposition = "reconcile"
+elif d.verdict == "act":
+    disposition = "consider_under_caller_policy"
+elif d.verdict == "escalate":
+    disposition = "request_authorized_review"
+elif d.verdict == "abstain":
+    disposition = "withhold"
 else:
-    escalate_to_human(name, args)   # never execute on a guess
+    disposition = "hold"
 ```
 
-The gate never runs the tool for you — it tells you whether *you* should. The
-outcome you report is what turns `tool:issue_refund` from a seeded guess into a
-calibrated call over time.
+Store the decision ID with the proposal. Report a known outcome only for the
+original proposal. A pending result or a successful fallback supplies no success
+report for the original action. Ordinary reports are weak caller evidence.
+
+[gate_tool.py](gate_tool.py) illustrates callback routing with simulated tools and
+a Gate API request. [langgraph_tool.py](langgraph_tool.py) is a legacy wrapper
+that calls the wrapped tool directly and reports success on return. It omits
+caller authorization and actual outcome evaluation. Use the
+[SDK tool recipe](https://github.com/ricovigil1/warmwinter-sdk/blob/main/RECIPES.md)
+for integration.

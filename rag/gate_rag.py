@@ -1,12 +1,6 @@
-"""
-Gate a RAG answer with Warm Winter — is the retrieval grounded enough to answer,
-or should the model abstain instead of guessing off the frontier?
+"""Illustrate an advisory Gate verdict on a proposed retrieval-backed answer.
 
-The failure mode this targets: a confident answer built on thin or irrelevant
-context. Pass your retrieval confidence in; on an ungrounded cell at answer-stakes
-the gate says abstain, and you return "I don't know" rather than hallucinate.
-
-    pip install warmwinter
+The caller supplies the retrieval signal, answer function and outcome check.
 """
 import os
 from warmwinter import WarmWinter
@@ -25,10 +19,10 @@ def answer_with_rag(question, *, retrieve, retrieval_score, generate, was_correc
     )
 
     if d.verdict != "act":
-        return "I don't know that yet."             # abstain — honest beats confident-wrong
+        return "I don't know that yet."             # withhold the proposed answer
 
     ans = generate(question, hits)
-    # Close the loop when you learn the truth: a correction / thumbs-down / eval.
+    # This demo reports the supplied check immediately as caller evidence.
     ww.outcome(d.decision_id, "failure" if was_corrected(ans) else "success")
     return ans
 

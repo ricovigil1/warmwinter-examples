@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""Check your dogfood progress: how the agent_ops cells are calibrating.
+"""Inspect Gate cell evidence for the current key.
 
     WARMWINTER_API_KEY=ww_... python check_progress.py
 
-Prints cell states, reliability, and n (resolved outcomes). The bar shows the
-baseline coverage floor of 30. High-stakes decisions require at least 150
-resolved outcomes. Qualification also requires calibration, resolution, and freshness.
-No LLM, effectively free — it's a read.
+Shows the reported state, resolved outcome count and reliability of live cells,
+then lists shared reference cells. The results are advisory diagnostics.
 """
 import os
 import sys
@@ -24,7 +22,7 @@ try:
 except WarmWinterError as e:
     sys.exit(f"Couldn't reach the gate: {e}")
 
-# Your dogfood cells (live, from your own coding) vs the shared backtest seed cells.
+# Display live and shared reference cells separately.
 live = [c for c in cells if c.get("source") == "live"]
 seed = [c for c in cells if c.get("source") != "live"]
 
@@ -34,12 +32,9 @@ def row(c):
     state = c.get("state", "?")
     rel = c.get("reliability")
     rel = f"{rel:.3f}" if isinstance(rel, (int, float)) else "—"
-    # Show progress toward the baseline coverage floor.
-    bar = min(int(n), 30)
-    prog = "#" * (bar // 2) + "." * ((30 - bar) // 2)
-    return f"  {dt:<16} n={n:<4} {state:<11} reliability={rel:<7} [{prog}] {min(n,30)}/30"
+    return f"  {dt:<16} n={n:<6} {state:<11} reliability={rel}"
 
-print("\n=== YOUR live cells (from your own coding — this is the dogfood signal) ===")
+print("\n=== Live cells for this key ===")
 if live:
     for c in sorted(live, key=lambda c: -c.get("n", 0)):
         print(row(c))
@@ -48,10 +43,9 @@ else:
 
 verified_live = sum(1 for c in live if c.get("state") == "verified")
 print(f"\n  {len(live)} live cell(s); {verified_live} verified. "
-      "'verified' is a cell state. Before enabling WW_GATE_MODE=enforce, "
-      "check current qualification, independent evidence, and execution authority.")
+      "Cell state describes evidence and confers no execution authority.")
 
-print("\n=== shared backtest SEED cells (every account starts with these) ===")
+print("\n=== Shared reference cells ===")
 for c in sorted(seed, key=lambda c: c.get("prediction_type", "")):
     dt = c.get("prediction_type", "?")
     state = c.get("state", "?")

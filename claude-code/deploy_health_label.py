@@ -1,32 +1,15 @@
 #!/usr/bin/env python3
-"""Report a post-deploy health check for a DEPLOY decision.
+"""Report the health result for a deployed revision.
 
-The Claude Code gate hook leaves the `deploy` decision open with the commit SHA.
-This script reports whether the new revision went live and stayed healthy. The
-server records the caller outcome as `weak` and `self_reported`.
+Poll the caller-provided health endpoint for the target commit and apply the
+configured settle window. A successful report can describe either a healthy
+or unhealthy deployment. The server records this by-reference outcome as weak
+and self_reported.
 
-What "healthy" means here (honest by construction):
-  1. The deployed commit is ACTUALLY live — we poll /health until it reports the
-     target SHA (Render injects RENDER_GIT_COMMIT, surfaced on /health). A healthy
-     response from the OLD revision does not count as a successful deploy.
-  2. It STAYS healthy — /health must return 200 + status:ok on every poll across a
-     short settle window, not just once. A deploy that flaps is a failure.
-Timeout or any unhealthy poll → failure label. That negative is exactly what the
-`deploy` cell needs to calibrate; a deploy that silently broke the service must NOT
-look successful.
-
-Resolves via /gate/outcome/by-ref with decision_type="deploy" so it never cross-
-resolves the git_push decision for the same commit.
-
-Usage (from CI or a Render post-deploy job):
-    WARMWINTER_API_KEY=ww_...  python deploy_health_label.py \
-        --health-url https://api.warmwinter.io/health \
-        --commit "$GIT_SHA"
-
-Env fallbacks: WARMWINTER_API_KEY, WARMWINTER_BASE_URL, WW_HEALTH_URL, GIT_COMMIT.
-Exit code is 0 whether the deploy passed or failed (reporting succeeded); it is
-non-zero only if it couldn't reach the gate to report at all — so this never fails
-your pipeline for an honest "deploy failure" label.
+Use --health-url and --commit, or set WW_HEALTH_URL and GIT_COMMIT. Set
+WARMWINTER_API_KEY to report the result. WARMWINTER_BASE_URL is optional.
+A report of either outcome can exit zero. Use the printed result to distinguish
+health from reporting status.
 """
 import argparse
 import json

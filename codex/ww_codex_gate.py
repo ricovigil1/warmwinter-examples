@@ -15,6 +15,7 @@ from warmwinter import WarmWinter, WarmWinterError
 
 DOMAIN = "agent_ops"
 STATE = Path(tempfile.gettempdir()) / "ww_codex_decisions.json"
+# Legacy name for types left open for a later caller report.
 STRONG_LABEL_TYPES = {"git_push", "deploy"}
 
 
