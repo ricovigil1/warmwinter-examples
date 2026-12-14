@@ -1,12 +1,8 @@
-"""
-Gate model routing with Warm Winter — is the cheap model trustworthy enough for
-this call, or should you escalate to the expensive one?
+"""Illustrate model routing with an advisory Gate verdict.
 
-This is the cost recipe: on the verified compute cell, the cheap model keeps ~95%
-of the quality at 57% of the cost. The gate decides per call; you report whether
-the answer held, and the cell sharpens.
-
-    pip install warmwinter
+The application owns model selection and data policy. Shared reference
+backtests describe their original conditions. Evaluate cost and quality on
+comparable requests in the intended workload.
 """
 import os
 from warmwinter import WarmWinter
@@ -15,8 +11,12 @@ ww = WarmWinter(api_key=os.environ.get("WARMWINTER_API_KEY", "ww_..."))
 
 
 def answer(prompt, *, confidence, cheap_model, big_model, grade):
-    """Route the prompt: cheap if the gate trusts it here, else escalate. `grade`
-    is your success test (an eval, a thumbs-up, a downstream check)."""
+    """Illustrate a caller-selected fallback and a caller-defined grade.
+
+    This simplified variant grades the returned response against the request
+    decision, including on fallback. Track proposal and fallback separately
+    in an integration that reports outcomes.
+    """
     d = ww.decide(
         domain="compute",
         decision_type="model_route",
@@ -28,7 +28,7 @@ def answer(prompt, *, confidence, cheap_model, big_model, grade):
     return out
 
 
-# Or the whole loop in one call — gate, run the chosen model, auto-report:
+# SDK callback variant for an application-authorized fallback.
 def answer_guarded(prompt, *, confidence, cheap_model, big_model, grade):
     return ww.guard(
         domain="compute", decision_type="model_route", stated_confidence=confidence,

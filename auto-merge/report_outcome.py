@@ -1,16 +1,9 @@
-"""
-Close the loop on an auto-merge decision.
+"""Report a caller-observed result for a completed merge.
 
-The point of the gate is that it learns from *real* outcomes — so after a gated
-PR lands, tell Warm Winter whether the bet held. Run this from the workflow that
-watches `main` (or on a short delay): if main stayed green and the PR wasn't
-reverted, the merge was a success; otherwise it's a failure. That single signal
-is what moves the `auto_merge` cell from a seeded guess to a verified call.
-
-Env:
-  WARMWINTER_API_KEY   your gate key
-  WW_DECISION_ID       the decision_id emitted by gate_merge.py for this PR
-  WW_OUTCOME           "success" or "failure"
+Set WARMWINTER_API_KEY, WW_DECISION_ID and WW_OUTCOME from the caller's
+execution record and outcome criteria. This legacy script defaults to success
+when WW_OUTCOME is unset. Supply a known result explicitly. The server treats
+the submission as caller evidence.
 """
 import os
 from warmwinter import WarmWinter
@@ -20,6 +13,7 @@ ww = WarmWinter(api_key=os.environ["WARMWINTER_API_KEY"])
 decision_id = os.environ["WW_DECISION_ID"]
 outcome = os.environ.get("WW_OUTCOME", "success")
 
+# Legacy request metadata. The server sets the evidence class for this report.
 res = ww.outcome(
     decision_id, outcome,
     observed={"signal": "main_ci_after_merge", "label_strength": "strong"},

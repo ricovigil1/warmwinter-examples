@@ -1,17 +1,14 @@
 #!/usr/bin/env python3
 """
-warmwinter init — wire the Warm Winter gate into Claude Code in one command.
+Set up Warm Winter observation in Claude Code.
 
-Collapses the manual setup (copy the hook somewhere stable, find your interpreter, merge
-the PreToolUse/PostToolUse hooks into settings.json, set the key + shadow mode) into:
+    python init.py --device
+    python init.py --key ww_xxx
+    python init.py --key ww_xxx --scope project
+    python init.py --key ww_xxx --dry-run
 
-    python init.py --key ww_xxx            # global: gate every Claude Code session
-    python init.py --key ww_xxx --scope project    # only this repo
-    python init.py --key ww_xxx --dry-run          # show what it would write, change nothing
-
-Mint a key first at https://www.warmwinter.io (or /api/v1/gate/keys). Defaults to SHADOW
-mode (observe only — records cells, never blocks); flip to enforce later once cells verify.
-Restart Claude Code afterward so it loads the new settings.
+The public setup uses shadow mode and leaves Claude Code permissions in place.
+Restart Claude Code to load the updated settings.
 """
 from __future__ import annotations
 import argparse
@@ -86,7 +83,8 @@ def main():
     ap.add_argument("--device", action="store_true",
                     help="keyless: approve from your browser instead of pasting a key")
     ap.add_argument("--scope", choices=("global", "project"), default="global")
-    ap.add_argument("--mode", choices=("shadow", "enforce"), default="shadow")
+    ap.add_argument("--mode", choices=("shadow", "enforce"), default="shadow",
+                    help="use shadow for public observation; enforce is legacy compatibility")
     ap.add_argument("--base-url", default="https://api.warmwinter.io")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
@@ -151,10 +149,11 @@ def main():
             with gi.open("a") as f:
                 f.write(f"\n# Warm Winter local key\n{line}\n")
 
-    print("✓ Warm Winter gate wired.\n  " + "\n  ".join(plan))
-    print(f"\nMode: {args.mode}" + ("  (observe only — never blocks)" if args.mode == "shadow" else ""))
+    print("✓ Warm Winter hook configured.\n  " + "\n  ".join(plan))
+    mode_note = "observe only" if args.mode == "shadow" else "legacy permission integration"
+    print(f"\nMode: {args.mode}  ({mode_note})")
     print("Next: restart Claude Code, then code as usual.")
-    print(f"Watch it learn:  WARMWINTER_API_KEY={args.key[:8]}… \"{py}\" \"{HOOK_DIR / 'check_progress.py'}\"")
+    print(f"Inspect cell evidence:  WARMWINTER_API_KEY={args.key[:8]}… \"{py}\" \"{HOOK_DIR / 'check_progress.py'}\"")
 
 
 if __name__ == "__main__":

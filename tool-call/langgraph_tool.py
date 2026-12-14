@@ -1,11 +1,8 @@
-"""
-Drop Warm Winter into a LangGraph / LangChain agent as a guard around tool calls.
+"""Legacy LangGraph callback wrapper.
 
-The gate decides whether the agent's chosen tool is trustworthy enough to run; an
-ungrounded high-stakes call is held for a human instead of executed on a guess.
-This wraps any LangChain tool without changing the tool itself.
-
-    pip install warmwinter langchain-core
+This example invokes the wrapped tool on act and reports success on return.
+It omits caller authorization and outcome checks. Use the public SDK tool
+recipe to build an advisory integration.
 """
 import os
 from warmwinter import WarmWinter
@@ -25,15 +22,15 @@ def gated(t: BaseTool, *, irreversible: bool = False, confidence: float = 0.7) -
             on_ungrounded="abstain",
         )
         if d.verdict != "act":
-            return (f"[held by Warm Winter: {d.verdict} — this action wasn't "
-                    f"grounded enough to run unsupervised; ask a human]")
+            return (f"[held by the example wrapper: {d.verdict} — "
+                    f"refer to caller policy and authorized review]")
         result = t.invoke(kwargs)
-        ww.outcome(d.decision_id, "success")   # close the loop with your real test
+        ww.outcome(d.decision_id, "success")   # demo reports success without evaluating the result
         return result
     return _wrapped
 
 
-# Example: wrap a sensitive tool so the agent can't fire it on a hunch.
+# Simulated deletion tool. This function returns a string.
 @tool
 def delete_account(user_id: str) -> str:
     """Permanently delete a user account."""
@@ -41,4 +38,3 @@ def delete_account(user_id: str) -> str:
 
 
 safe_delete = gated(delete_account, irreversible=True)
-# ... add `safe_delete` to your agent's tools instead of the raw `delete_account`.

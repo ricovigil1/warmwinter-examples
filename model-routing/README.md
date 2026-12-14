@@ -1,20 +1,18 @@
-# Model-routing gate
+# Advisory model routing
 
-Is the cheap model trustworthy enough for this call, or should you escalate to the
-expensive one? This is the cost recipe — on the verified compute cell, the cheap
-model keeps **~95% of the quality at 57% of the cost**.
+Consult Gate about using a lower-cost model for a particular request.
+[gate_route.py](gate_route.py) illustrates application-owned routing with
+`decide()` and the SDK's callback-based `guard()`. The toy demo uses placeholder
+model callbacks and requires a configured Gate key for its decision request.
 
-- **`gate_route.py`** — `decide(domain="compute", decision_type="model_route", …)`,
-  run the chosen model, report whether the answer held. Includes a one-call
-  `guard()` variant. Runs as a toy demo out of the box.
+Consider the proposed lower-cost model on `act` under your application's model and data
+policies. Any fallback model needs its own authorization. Evaluate quality and
+cost on comparable requests in your own workload. Shared reference backtests
+describe their original data and conditions.
 
-```python
-d = ww.decide(domain="compute", decision_type="model_route",
-              stated_confidence=0.82, stakes="medium")
-answer = cheap_model(prompt) if d.verdict == "act" else big_model(prompt)
-ww.outcome(d.decision_id, "success" if ok else "failure")
-```
-
-Routing is the commodity; knowing *when* the cheap model is actually safe to trust
-is the part the gate calibrates. Feed it an honest confidence signal — it's scored
-against what actually happens.
+In SDK 0.3.1, the guard helper calls the original model callback on act. Apply
+caller policy within the callback before invoking a model. A grade is caller
+evidence about the evaluated response. Keep the original
+proposal's outcome separate from a fallback's result. Use the
+[SDK recipes](https://github.com/ricovigil1/warmwinter-sdk/blob/main/RECIPES.md)
+for handling independent verdicts and reporting outcomes.

@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
-"""Check your dogfood progress: how the agent_ops cells are calibrating.
+"""Inspect Gate cell evidence for the current key.
 
     WARMWINTER_API_KEY=ww_... python check_progress.py
 
-Prints every cell the gate is tracking for your key, newest signal first, with the
-one number that matters per cell: n (resolved outcomes) and its state. A cell reaches
-`verified` (when the gate will `act` on its own) once its outcomes show it is
-calibrated, resolving, covered and fresh.
-No LLM, effectively free — it's a read.
+Shows the reported state, resolved outcome count and reliability of live cells,
+then lists shared reference cells. The results are advisory diagnostics.
 """
 import os
 import sys
@@ -25,7 +22,7 @@ try:
 except WarmWinterError as e:
     sys.exit(f"Couldn't reach the gate: {e}")
 
-# Your dogfood cells (live, from your own coding) vs the shared backtest seed cells.
+# Display live and shared reference cells separately.
 live = [c for c in cells if c.get("source") == "live"]
 seed = [c for c in cells if c.get("source") != "live"]
 
@@ -37,7 +34,7 @@ def row(c):
     rel = f"{rel:.3f}" if isinstance(rel, (int, float)) else "—"
     return f"  {dt:<16} n={n:<6} {state:<11} reliability={rel}"
 
-print("\n=== YOUR live cells (from your own coding — this is the dogfood signal) ===")
+print("\n=== Live cells for this key ===")
 if live:
     for c in sorted(live, key=lambda c: -c.get("n", 0)):
         print(row(c))
@@ -46,9 +43,9 @@ else:
 
 verified_live = sum(1 for c in live if c.get("state") == "verified")
 print(f"\n  {len(live)} live cell(s); {verified_live} verified. "
-      f"Flip WW_GATE_MODE=enforce once the ones you care about reach 'verified'.")
+      "Cell state describes evidence and confers no execution authority.")
 
-print("\n=== shared backtest SEED cells (every account starts with these) ===")
+print("\n=== Shared reference cells ===")
 for c in sorted(seed, key=lambda c: c.get("prediction_type", "")):
     dt = c.get("prediction_type", "?")
     state = c.get("state", "?")

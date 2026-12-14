@@ -1,25 +1,15 @@
-"""
-Gate an agent's PR auto-merge with Warm Winter.
+"""Read an advisory verdict for a proposed repository change.
 
-Run this in CI after your checks. It asks the gate whether this PR is
-trustworthy enough to merge unsupervised, given how confident your checks are.
-The gate ADVISES — the workflow (see auto-merge-gate.yml) gates the actual merge
-step on the verdict. The honest outcome comes later: did `main` stay green / was
-the PR reverted? — reported by report_outcome.py so the `auto_merge` cell learns.
-
-Env:
-  WARMWINTER_API_KEY  your gate key (mint on the dashboard)
-  CI_CONFIDENCE       your trusted signal in [0,1] — see note below
+WARMWINTER_API_KEY authenticates the judgment request. CI_CONFIDENCE is the
+caller's estimate for this proposal. The caller owns review, approval, and any
+merge. The retained auto-merge workflow is outside the public advisory setup.
 """
 import os
 from warmwinter import WarmWinter
 
 ww = WarmWinter(api_key=os.environ["WARMWINTER_API_KEY"])
 
-# A confidence signal YOU trust, normalized to [0,1]. Good sources: fraction of
-# required checks passing, a normalized coverage delta, an eval/grader score, or
-# your own heuristic. Don't fake it high — the gate is calibrated against real
-# outcomes, so an honest signal is what makes it useful.
+# Use an estimate appropriate to the proposed revision and its checks.
 confidence = float(os.environ.get("CI_CONFIDENCE", "0.0"))
 
 d = ww.decide(
@@ -27,7 +17,7 @@ d = ww.decide(
     decision_type="auto_merge",
     stated_confidence=confidence,
     stakes="high",            # merging unsupervised is high-stakes
-    on_ungrounded="abstain",  # no grounding yet → don't auto-merge; ask a human
+    on_ungrounded="abstain",  # withhold the proposal when evidence is insufficient
 )
 
 print(f"Warm Winter: verdict={d.verdict} cell={d.cell_state} "
@@ -35,8 +25,7 @@ print(f"Warm Winter: verdict={d.verdict} cell={d.cell_state} "
 for r in d.reasons:
     print(f"  · {r}")
 
-# Hand the verdict + decision id to the workflow so it can gate the merge step
-# and stash the id for outcome reporting after the PR lands.
+# Emit the advisory verdict and the decision ID for later outcome reporting.
 gh_out = os.environ.get("GITHUB_OUTPUT")
 if gh_out:
     with open(gh_out, "a") as out:

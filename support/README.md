@@ -1,20 +1,14 @@
-# Support-reply gate
+# Advisory judgment for support replies
 
-Auto-resolve the ticket, or route it to a human? Support automation has two failure
-modes — a confidently-wrong auto-reply, and over-escalating everything to a human.
-The gate is calibrated triage between them.
+[gate_support.py](gate_support.py) illustrates using the SDK's `guard()` helper
+with application-supplied reply and review callbacks. On an act verdict,
+the helper calls the reply callback directly. Apply your policy, permission and
+approval checks in the callback before sending. With verification enabled in SDK
+0.3.1, a completed fallback records the original proposal as abstained. Use `decide()` if
+you need separate paths for authorized review and withholding the proposal.
 
-- **`gate_support.py`** — one `guard()` call: gate, send the reply or route to a
-  human, and auto-report. Runs as a toy demo.
-
-```python
-reply = ww.guard(
-    domain="support", decision_type="support_reply", stated_confidence=confidence,
-    cheap=lambda: send_reply(ticket, draft),   # auto-resolve
-    escalate=lambda: route_to_human(ticket),   # safe fallback
-    verify=lambda _: not reopened(ticket),     # reopen = failure; auto-reports
-)
-```
-
-The verifier is what happens next — a reopened ticket (or a bad CSAT) is a failure.
-The `support_reply` cell learns which ticket types it can actually own.
+The example uses a reopen check as a caller-defined outcome signal. The absence of
+a reopen is meaningful only after a defined observation window and with adequate
+coverage. Keep pending results open, and use a separate record for the fallback's
+outcome. The toy demo uses placeholder callbacks and requires a Gate key for
+its decision request.

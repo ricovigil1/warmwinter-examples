@@ -1,13 +1,7 @@
-"""
-Gate an agent's tool call with Warm Winter.
+"""Illustrate routing an advisory verdict through caller-supplied callbacks.
 
-Before an agent executes a tool — especially an irreversible one (sending money,
-deleting data, posting publicly) — ask whether it's trustworthy enough to run, or
-whether to stop and hand off to a human. Stakes scale with reversibility: a
-reversible read is low-stakes; an irreversible write is high-stakes and the gate
-abstains rather than guess.
-
-    pip install warmwinter
+The caller owns tool permissions, argument validation, approvals and outcomes.
+The demonstration executes simulated callbacks.
 """
 import os
 from warmwinter import WarmWinter
@@ -17,19 +11,18 @@ ww = WarmWinter(api_key=os.environ.get("WARMWINTER_API_KEY", "ww_..."))
 
 def guarded_call(name, args, *, agent_confidence, irreversible=False,
                  execute=None, escalate=None):
-    """Run `execute(name, args)` only if the gate trusts it; else `escalate(...)`.
-    Reports the outcome so the per-tool cell learns."""
+    """Route a verdict to the supplied execution or review callback."""
     d = ww.decide(
         domain="agent",
         decision_type=f"tool:{name}",
         stated_confidence=agent_confidence,
         stakes="high" if irreversible else "medium",
-        on_ungrounded="abstain",   # never execute an irreversible guess
+        on_ungrounded="abstain",   # withhold an ungrounded proposal
     )
 
     if d.verdict == "act":
         result = execute(name, args)
-        ok = result is not None            # replace with your real success test
+        ok = result is not None            # illustrative check, not independent evidence
         ww.outcome(d.decision_id, "success" if ok else "failure")
         return result
 
@@ -38,8 +31,7 @@ def guarded_call(name, args, *, agent_confidence, irreversible=False,
 
 
 if __name__ == "__main__":
-    # Toy demo: a reversible read sails through; an irreversible write on a thin
-    # cell is held back until the gate has earned the right to clear it.
+    # Toy demo: both callbacks print simulated actions.
     def execute(name, args): print(f"  executed {name}({args})"); return {"ok": True}
     def escalate(name, args): print(f"  escalated {name}({args}) to a human"); return None
 

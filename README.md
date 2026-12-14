@@ -1,33 +1,44 @@
 # Warm Winter examples
 
-**Letting an agent merge its own PRs or fire its own tools is great — until the one
-time it shouldn't have.** These are copyable examples of putting a calibrated check
-in front of those decisions with [Warm Winter](https://warmwinter.io): before the
-action, it says **act, escalate, or abstain** — and abstains when it isn't grounded
-enough to be sure. You keep executing; it only judges, then learns from the outcome
-you report.
+[Warm Winter](https://www.warmwinter.io) provides advisory judgments about proposed
+actions. Your application owns permission checks, approvals, and execution.
+Treat `act` as a recommendation to consider the original proposal under those
+controls. Route `escalate` to authorized review and withhold the proposal on
+`abstain`.
 
-![The full cycle: integrate once, then a runtime loop gates every action — ask, verdict, route, report the outcome, calibrate — and the value compounds.](full-cycle.svg)
+![Consult Gate, read its verdict, apply caller policy, report the observed outcome, and review the evidence.](full-cycle.svg)
 
 ```bash
-pip install warmwinter      # Python
-npm install warmwinter      # TypeScript / JavaScript
+pip install warmwinter
+npm install warmwinter
 ```
 
-Mint a key on the [dashboard](https://warmwinter.io), then:
+Mint a Gate key through the signed-in [dashboard](https://www.warmwinter.io/dashboard).
 
-| Example | What it gates |
+| Example | What it illustrates |
 |---|---|
-| [`model-routing/`](model-routing/) | Is the cheap model enough here, or escalate to the expensive one? ~95% of the quality at 57% of the cost. |
-| [`auto-merge/`](auto-merge/) | Should an agent's PR auto-merge unsupervised? CI is the verifier — it auto-reports. |
-| [`tool-call/`](tool-call/) | Should an agent execute this tool call, or stop and ask a human? Stakes scale with reversibility. |
-| [`claude-code/`](claude-code/) | Gate your **Claude Code** agent's tool calls via a hook. Starts in shadow (observe-only, zero friction) and earns autonomy as CI/health outcomes verify each cell. |
-| [`codex/`](codex/) | Observe **Codex** local tool calls through supported lifecycle hooks. Shadow-only: Codex permissions remain authoritative while cells learn. |
-| [`rag/`](rag/) | Is the retrieval grounded enough to answer, or abstain instead of guessing? |
-| [`support/`](support/) | Auto-resolve the ticket, or route to a human? The reopen is the verifier. |
+| [Claude Code](claude-code/) | Observe supported tool calls in shadow mode. Claude Code retains its permission flow. |
+| [Codex](codex/) | Observe supported local tool calls. Codex retains its sandbox, approvals, and hook trust. |
+| [Model routing](model-routing/) | Consult Gate about a model choice under your application's routing and data policies. |
+| [RAG](rag/) | Consult Gate about retrieval grounding and withhold an answer when evidence is insufficient. |
+| [Tool calls](tool-call/) | Route an advisory verdict to your application's policy or review process. |
+| [Support](support/) | Assess a proposed reply and report an outcome under caller-defined criteria. |
+| [Repository changes](auto-merge/) | Read a merge proposal's advisory verdict and understand the limits of caller-reported CI evidence. |
 
-The gate **advises** — your code decides whether to act. It never sits in your
-execution path. The value isn't routing; it's *calibration*: a check that knows
-when it doesn't know, and abstains instead of rubber-stamping. See the
-[verified track record](https://warmwinter.io) (weather, grid prices, flight
-delays — including where it correctly abstains).
+Ordinary outcome submissions are caller evidence. Gate records CI results and
+health checks submitted through `/api/v1/gate/outcome/by-ref`,
+with `label_strength=weak` and `source_class=self_reported`. A commit SHA
+associates the report with a decision. Independent CI evidence requires an
+authenticated protected observer and server-side qualification for the relevant
+revision and decision.
+
+A `verified` cell describes the service's assessment of evidence for a decision
+type. Its inputs can include weak or legacy evidence. Cell state, calibration,
+elapsed time, and reported outcomes confer no execution authority. Shared
+reference backtests describe the reference data and conditions.
+
+See the [SDK contract](https://github.com/ricovigil1/warmwinter-sdk#readme),
+[SDK recipes](https://github.com/ricovigil1/warmwinter-sdk/blob/main/RECIPES.md),
+and [developer contract](https://www.warmwinter.io/developers). For consultation,
+check the authenticated capability lookup and the installed SDK release for
+availability. Observation and consultation have separate grant requirements.

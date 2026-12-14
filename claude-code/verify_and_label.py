@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Run a real verifier and strong-label an open Gate decision by commit SHA.
+"""Run a caller-provided check and report its result by commit SHA.
 
-This is the provider-independent fallback for CI outages or exhausted hosted
-runner minutes. It never treats a successful push or merge command as proof.
+The server records the by-reference outcome as weak and self_reported.
 """
 from __future__ import annotations
 
@@ -40,6 +39,7 @@ def main() -> int:
     print("verifying:", " ".join(command))
     completed = subprocess.run(command, shell=False)
     outcome = "success" if completed.returncode == 0 else "failure"
+    # Legacy request metadata. The server sets the evidence class for this report.
     observed = {"label_strength": "strong", "source": "local_verifier",
                 "verifier": command[0], "exit_code": completed.returncode}
     ww = WarmWinter(

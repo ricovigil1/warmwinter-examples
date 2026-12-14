@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Standalone check for the hook's command classifier.
 
-The classifier decides which strong-label bucket a Bash command falls in. The
+The classifier decides whether a Bash command needs a deferred outcome. The
 subtle bug it guards against: a command that merely MENTIONS `git push` (a grep
 pattern, an echo, a commit message) must not be logged as a real push — a
-misclassified push opens a strong-label decision that never resolves (no CI ever
-runs for it), quietly polluting the git_push cell's coverage. Run: `python
+misclassified push opens a decision that waits for a CI outcome that never arrives, quietly polluting the git_push cell's coverage. Run: `python
 test_classify.py` (no deps; stubs the SDK import).
 """
 import importlib.util
@@ -73,8 +72,8 @@ def main():
     assert confidence("gh pr merge 44 --auto") > confidence("gh pr merge 44")
     assert confidence("gh pr merge 44 --match-head-commit abc") > confidence("gh pr merge 44")
 
-    # Every deferred strong-label type needs the commit join key. Otherwise the
-    # later CI/health verifier has no durable way to resolve the open decision.
+    # Each deferred outcome type needs a commit join key so a later CI or health
+    # report can resolve the open decision.
     captured = {}
     class FakeGate:
         def decide(self, **kwargs):
