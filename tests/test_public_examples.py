@@ -27,7 +27,6 @@ class PublicExamplesTests(unittest.TestCase):
             "LANGSMITH_TRACING": "false",
             "LANGCHAIN_TRACING_V2": "false",
             "WW_DECISION_ID": "decision-1",
-            "WW_OUTCOME": "failure",
         }))
         self.enterContext(patch.object(socket.socket, "connect", side_effect=AssertionError("live connection")))
         self.enterContext(patch("urllib.request.urlopen", side_effect=self.respond))
@@ -85,13 +84,29 @@ class PublicExamplesTests(unittest.TestCase):
                 self.assertEqual((decision.decision_id, decision.verdict), ("decision-1", "act"))
                 self.assert_advisory_request(domain, decision_type, "proposal-3")
 
-    def test_merge_report_preserves_decision_id_and_signal(self):
-        runpy.run_path(str(ROOT / "auto-merge/report_outcome.py"), run_name="__main__")
-        self.assertEqual(self.requests, [(f"{API}/outcome", {
-            "decision_id": "decision-1",
-            "outcome": "failure",
-            "observed": {"signal": "main_ci_after_merge"},
-        })])
+    def test_merge_report_rejects_missing_blank_or_invalid_outcomes(self):
+        path = str(ROOT / "auto-merge/report_outcome.py")
+        for outcome in (None, "", " \t", "pending", " failure "):
+            with self.subTest(outcome=outcome):
+                if outcome is None:
+                    os.environ.pop("WW_OUTCOME", None)
+                else:
+                    os.environ["WW_OUTCOME"] = outcome
+                with self.assertRaisesRegex(SystemExit, "Set WW_OUTCOME"):
+                    runpy.run_path(path, run_name="__main__")
+                self.assertEqual(self.requests, [])
+
+    def test_merge_report_preserves_explicit_outcome_decision_id_and_signal(self):
+        path = str(ROOT / "auto-merge/report_outcome.py")
+        for outcome in ("success", "failure", "abstained", "SUCCESS"):
+            with self.subTest(outcome=outcome), patch.dict(os.environ, {"WW_OUTCOME": outcome}):
+                runpy.run_path(path, run_name="__main__")
+                self.assertEqual(self.requests, [(f"{API}/outcome", {
+                    "decision_id": "decision-1",
+                    "outcome": outcome,
+                    "observed": {"signal": "main_ci_after_merge"},
+                })])
+                self.requests.clear()
 
     def test_local_check_reports_success_or_failure_by_commit(self):
         path = str(ROOT / "claude-code/verify_and_label.py")

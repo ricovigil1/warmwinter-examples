@@ -1,17 +1,18 @@
-"""Report a caller-observed result for a completed merge.
+"""Report a known caller outcome for a merge proposal.
 
 Set WARMWINTER_API_KEY, WW_DECISION_ID and WW_OUTCOME from the caller's
-execution record and outcome criteria. This legacy script defaults to success
-when WW_OUTCOME is unset. Supply a known result explicitly. The server treats
-the submission as caller evidence.
+execution record and outcome criteria. Supply success, failure, or abstained
+explicitly. Leave a pending or unknown result unreported.
 """
 import os
 from warmwinter import WarmWinter
 
-ww = WarmWinter(api_key=os.environ["WARMWINTER_API_KEY"])
+outcome = os.environ.get("WW_OUTCOME")
+if outcome is None or outcome.lower() not in ("success", "failure", "abstained"):
+    raise SystemExit("Set WW_OUTCOME to success, failure, or abstained.")
 
+ww = WarmWinter(api_key=os.environ["WARMWINTER_API_KEY"])
 decision_id = os.environ["WW_DECISION_ID"]
-outcome = os.environ.get("WW_OUTCOME", "success")
 
 res = ww.outcome(
     decision_id, outcome,
