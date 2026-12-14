@@ -6,10 +6,13 @@ revision. The caller owns branch protection, required checks, approvals and
 executor permissions. Send `escalate` to authorized review and leave the change
 unmerged on `abstain`. A changed revision needs a fresh assessment.
 
-[report_outcome.py](report_outcome.py) records a caller report about a completed
-merge, for example whether a later check found that the change was reverted.
-Set the outcome explicitly because the legacy reporter defaults to success.
-The report is caller evidence. Independent CI evidence requires
-a separately authenticated protected observer and server-side qualification.
+[report_outcome.py](report_outcome.py) reports a known outcome for a merge
+proposal. Set `WW_OUTCOME` to `success` or `failure` after evaluating a completed
+merge, or `abstained` for a deliberately withheld merge. If the value is missing,
+blank, or invalid, the script exits with an error before contacting Gate. Leave
+pending or unknown results unreported.
+
+The report is caller evidence. Independent CI evidence requires a separately
+authenticated protected observer and server-side qualification.
 
 For integration, use the [SDK repository-change recipe](https://github.com/ricovigil1/warmwinter-sdk/blob/main/RECIPES.md).
