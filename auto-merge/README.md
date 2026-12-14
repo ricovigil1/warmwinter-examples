@@ -12,6 +12,4 @@ Set the outcome explicitly because the legacy reporter defaults to success.
 The report is caller evidence. Independent CI evidence requires
 a separately authenticated protected observer and server-side qualification.
 
-The retained [auto-merge workflow](auto-merge-gate.yml) contains a verdict-driven auto-merge step. It is a legacy implementation outside the public
-advisory setup. Use the [SDK repository-change recipe](https://github.com/ricovigil1/warmwinter-sdk/blob/main/RECIPES.md)
-for public integration.
+For integration, use the [SDK repository-change recipe](https://github.com/ricovigil1/warmwinter-sdk/blob/main/RECIPES.md).

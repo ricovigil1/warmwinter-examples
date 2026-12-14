@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Observe supported Claude Code tool calls through Warm Winter in shadow mode.
 
-PreToolUse requests an advisory Gate judgment and emits no permission decision
-in shadow mode. PostToolUse reports a tool result or leaves the decision open
-for a later caller report. Claude Code owns the permission flow.
+PreToolUse records an advisory Gate judgment and emits no permission decision.
+PostToolUse reports a tool result or leaves the decision open for a later caller
+report. Claude Code owns the permission flow.
 
 See settings.snippet.json for the hook configuration. Set WARMWINTER_API_KEY
 and optionally WARMWINTER_BASE_URL (defaults to https://api.warmwinter.io).
@@ -21,7 +21,6 @@ from warmwinter import WarmWinter, WarmWinterError
 
 STATE = os.path.join(tempfile.gettempdir(), "ww_gate_decisions.json")
 DOMAIN = "agent_ops"
-MODE = os.environ.get("WW_GATE_MODE", "shadow").lower()
 
 # These types use a later CI, merge check, or health result. Leave the decision
 # open because a tool-exit report would consume the outcome slot. The legacy
@@ -185,14 +184,14 @@ def _no_key() -> bool:
 
 def pre(event):
     if _no_key():
-        return observe() if MODE == "shadow" else emit("ask", "Warm Winter: no API key set.")
+        return
     tool_name, tool_input = event["tool_name"], event.get("tool_input", {})
     decision_type, stakes, conf = classify(tool_name, tool_input)
     # Attach the commit SHA so a later CI or health report can join the decision.
     # idempotency_key on the SHA makes a re-push of the same commit replay, not double-open.
     cmd_str = tool_input.get("command", "") if isinstance(tool_input, dict) else ""
     sha = _head_sha(cmd_str) if decision_type in STRONG_LABEL_TYPES else None
-    ctx = {"tool": tool_name, "mode": MODE}
+    ctx = {"tool": tool_name, "mode": "shadow"}
     if sha:
         ctx["commit_sha"] = sha
     try:
@@ -203,27 +202,12 @@ def pre(event):
             on_ungrounded="escalate",   # ask Gate for an escalate verdict when ungrounded
         )
     except WarmWinterError:
-        # In shadow, an unavailable Gate leaves Claude Code permissions untouched.
-        return observe() if MODE == "shadow" else emit("ask", "Warm Winter unreachable — deferring to you.")
+        return
 
     # Keep the decision ID for PostToolUse outcome reporting.
     book = _load()
     book[_key(tool_name, tool_input)] = d.decision_id
     _save(book)
-
-    # shadow: record only — emit NO permission decision, so Claude Code's normal
-    # allow/ask flow is untouched.
-    if MODE == "shadow":
-        return observe()
-
-    # Legacy permission mapping outside the public advisory integration.
-    verdict_to_decision = {"act": "allow", "escalate": "ask", "abstain": "ask"}
-    reason = f"gate: {d.verdict} · cell {d.cell_state}"
-    if d.calibrated_confidence is not None:
-        reason += f" · calib {d.calibrated_confidence:.2f}"
-    if d.reasons:
-        reason += f" · {d.reasons[0]}"
-    return emit(verdict_to_decision.get(d.verdict, "ask"), reason)
 
 
 def post(event):
@@ -251,29 +235,17 @@ def post(event):
 
 
 # ── Claude Code hook plumbing ────────────────────────────────────────────────────
-def emit(permission_decision, reason):
-    print(json.dumps({"hookSpecificOutput": {
-        "hookEventName": "PreToolUse",
-        "permissionDecision": permission_decision,
-        "permissionDecisionReason": reason,
-    }}))
-
-
-def observe():
-    """Shadow mode: emit no permission decision. Claude Code proceeds through its
-    normal allow/ask flow exactly as if this hook weren't here — we only recorded."""
-    return  # printing nothing leaves the permission flow untouched
-
-
 def _load():
     try:
-        return json.load(open(STATE))
+        with open(STATE) as state_file:
+            return json.load(state_file)
     except Exception:
         return {}
 
 
 def _save(book):
-    json.dump(book, open(STATE, "w"))
+    with open(STATE, "w") as state_file:
+        json.dump(book, state_file)
 
 
 if __name__ == "__main__":

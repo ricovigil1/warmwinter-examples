@@ -66,9 +66,9 @@ def _settings_paths(scope: str):
     return base / "settings.json", base / "settings.local.json"  # key in the gitignored local file
 
 
-def _hook_entry(py: str, mode: str):
-    cmd = f'"{py}" "{HOOK_FILE}"'
-    return {"matcher": MATCHER, "hooks": [{"type": "command", "command": f"{cmd} %s"}]}
+def _hook_entry(py: str, event_arg: str):
+    command = f'"{py}" "{HOOK_FILE}" {event_arg}'
+    return {"matcher": MATCHER, "hooks": [{"type": "command", "command": command}]}
 
 
 def _has_ours(entries):
@@ -83,8 +83,8 @@ def main():
     ap.add_argument("--device", action="store_true",
                     help="keyless: approve from your browser instead of pasting a key")
     ap.add_argument("--scope", choices=("global", "project"), default="global")
-    ap.add_argument("--mode", choices=("shadow", "enforce"), default="shadow",
-                    help="use shadow for public observation; enforce is legacy compatibility")
+    ap.add_argument("--mode", choices=("shadow",), default="shadow",
+                    help="compatibility option for observation-only setup")
     ap.add_argument("--base-url", default="https://api.warmwinter.io")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
@@ -120,15 +120,15 @@ def main():
         if _has_ours(arr):
             plan.append(f"{hooks_path.name}: {event} hook already present — leaving it")
             continue
-        mode_arg = "pre" if event == "PreToolUse" else "post"
-        arr.append(_hook_entry(py, args.mode))
-        arr[-1]["hooks"][0]["command"] = arr[-1]["hooks"][0]["command"] % mode_arg
+        event_arg = "pre" if event == "PreToolUse" else "post"
+        arr.append(_hook_entry(py, event_arg))
         plan.append(f"{hooks_path.name}: add {event} hook")
 
     # 3) env (key/mode/base) — in the home settings (global) or the gitignored local file (project)
     env_settings = settings if env_path == hooks_path else (
         json.loads(env_path.read_text()) if env_path.exists() else {})
     env = env_settings.setdefault("env", {})
+    # Reset the legacy setting in the chosen scope. The updated hook ignores it.
     env.update({"WARMWINTER_API_KEY": args.key, "WARMWINTER_BASE_URL": args.base_url,
                 "WW_GATE_MODE": args.mode, "PYTHONUTF8": "1"})
     plan.append(f"{env_path.name}: set WARMWINTER_API_KEY + WW_GATE_MODE={args.mode}")
@@ -150,8 +150,7 @@ def main():
                 f.write(f"\n# Warm Winter local key\n{line}\n")
 
     print("✓ Warm Winter hook configured.\n  " + "\n  ".join(plan))
-    mode_note = "observe only" if args.mode == "shadow" else "legacy permission integration"
-    print(f"\nMode: {args.mode}  ({mode_note})")
+    print("\nMode: shadow (observe only)")
     print("Next: restart Claude Code, then code as usual.")
     print(f"Inspect cell evidence:  WARMWINTER_API_KEY={args.key[:8]}… \"{py}\" \"{HOOK_DIR / 'check_progress.py'}\"")
 
