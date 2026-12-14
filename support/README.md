@@ -1,14 +1,13 @@
 # Advisory judgment for support replies
 
-[gate_support.py](gate_support.py) illustrates using the SDK's `guard()` helper
-with application-supplied reply and review callbacks. On an act verdict,
-the helper calls the reply callback directly. Apply your policy, permission and
-approval checks in the callback before sending. With verification enabled in SDK
-0.3.1, a completed fallback records the original proposal as abstained. Use `decide()` if
-you need separate paths for authorized review and withholding the proposal.
+[gate_support.py](gate_support.py) asks Gate to assess a proposed reply using the
+caller’s confidence and an opaque proposal ID. Keep the draft and customer
+information local.
 
-The example uses a reopen check as a caller-defined outcome signal. The absence of
-a reopen is meaningful only after a defined observation window and with adequate
-coverage. Keep pending results open, and use a separate record for the fallback's
-outcome. The toy demo uses placeholder callbacks and requires a Gate key for
-its decision request.
+On `act`, apply the caller's policy, permissions and approvals before sending.
+Route `escalate` to authorized support staff and withhold the reply on
+`abstain`. Reconcile a replay with the saved proposal before considering a send.
+
+A reopen check is meaningful after a defined observation window with adequate
+coverage. Keep pending results open and track a fallback separately. The
+demo prints a decision ID and verdict and requires a Gate key.

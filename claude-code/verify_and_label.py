@@ -39,9 +39,8 @@ def main() -> int:
     print("verifying:", " ".join(command))
     completed = subprocess.run(command, shell=False)
     outcome = "success" if completed.returncode == 0 else "failure"
-    # Legacy request metadata. The server sets the evidence class for this report.
-    observed = {"label_strength": "strong", "source": "local_verifier",
-                "verifier": command[0], "exit_code": completed.returncode}
+    observed = {"source": "local_verifier", "verifier": command[0],
+                "exit_code": completed.returncode}
     ww = WarmWinter(
         api_key=os.environ["WARMWINTER_API_KEY"],
         base_url=os.environ.get("WARMWINTER_BASE_URL", "https://api.warmwinter.io"),
