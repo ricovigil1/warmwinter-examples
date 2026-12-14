@@ -36,5 +36,9 @@ jobs:
         run: pip install "warmwinter>=0.2.0,<0.3"
       - name: Test Codex hook recipe
         run: python -m unittest discover -s codex -v
+      - name: Test advisory and outcome examples
+        run: |
+          pip install "langchain-core>=1,<2"
+          python -m unittest discover -s tests -v
       - name: Validate hook configuration
         run: python -m json.tool codex/hooks.snippet.json

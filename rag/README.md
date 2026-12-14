@@ -1,11 +1,13 @@
 # Advisory judgment for retrieval grounding
 
-[gate_rag.py](gate_rag.py) asks Gate for an advisory judgment based on the
-caller's retrieval-confidence signal. The example withholds the proposed answer
-on non-`act` verdicts. Your application owns the release of an answer and any
-fallback or review path.
+[gate_rag.py](gate_rag.py) asks Gate for a judgment using the caller's retrieval
+score and an opaque proposal ID. The application keeps the query and retrieval
+results local, and owns answer generation and release.
 
-Report an outcome when an evaluation, correction, or other defined criterion
-establishes what happened for the original proposal. An ordinary report is weak
-caller evidence. Keep an unknown result pending. The toy demo uses placeholder
-retrieval and generation callbacks and requires a Gate key for its decision request.
+On `act`, apply your local grounding and response policy before generating an
+answer. Route `escalate` for review or more evidence, and withhold the proposed
+answer on `abstain`. Reconcile a replay with the saved proposal first.
+
+Report an outcome after an evaluation or correction establishes what happened
+for the original proposal. Keep an unknown result pending. The demo prints a
+decision ID and verdict and requires a Gate key.
