@@ -1,5 +1,5 @@
 {
-  "//": "Observe in shadow mode. Replace the hook paths and set WARMWINTER_API_KEY and WW_GATE_MODE=shadow in the hook environment.",
+  "//": "Observation only. Replace the hook paths and set WARMWINTER_API_KEY in the hook environment.",
   "hooks": {
     "PreToolUse": [
       {

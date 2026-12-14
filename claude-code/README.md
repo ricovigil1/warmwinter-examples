@@ -1,14 +1,14 @@
 # Observe Claude Code with Warm Winter
 
-Use the Claude Code hook in **shadow mode** to observe Gate judgments on
-configured tool calls. Claude Code retains its normal permission flow.
+The Claude Code hook observes Gate judgments on configured tool calls. It
+emits no permission decisions. Claude Code retains its normal permission flow.
 
 ```text
 PreToolUse → request an advisory verdict → leave permissions to Claude Code
 PostToolUse → report the observed tool result, or leave the decision open for a later report
 ```
 
-A missing key or unavailable Gate produces no permission decision in shadow mode.
+A missing key or unavailable Gate leaves Claude Code's permission flow in place.
 A `verified` cell is an evidence state that can reflect weak or legacy evidence.
 Cell state, elapsed time, calibration and outcomes confer no execution authority.
 
@@ -28,10 +28,15 @@ Code settings. Project scope stores them in `.claude/settings.local.json` and ad
 that file to the project's `.gitignore`. Restart Claude Code afterward.
 
 For manual setup, merge [settings.snippet.json](settings.snippet.json) into
-your Claude Code settings, replace the absolute-path placeholders, set
-`WARMWINTER_API_KEY` and use `WW_GATE_MODE=shadow`. Run
+your Claude Code settings, replace the absolute-path placeholders, and set
+`WARMWINTER_API_KEY`. Run
 `python check_progress.py` with a Gate key to inspect live cell counts, reported
 reliability, and shared reference cells. These are diagnostics.
+
+After updating this example, rerun the installer to refresh its managed copy,
+or replace your manually copied `ww_claude_code_gate.py` at the configured path.
+Restart Claude Code. The updated hook ignores `WW_GATE_MODE`, including any stale
+`enforce` value. Older copies still use their original behavior.
 
 ## Outcome evidence
 
