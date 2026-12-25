@@ -20,6 +20,7 @@ jobs:
         run: python claude-code/test_classify.py
       - name: Test observation and legacy settings
         run: python -m unittest discover -s claude-code -p test_observation.py -v
+      - run: python -m unittest discover -s claude-code -p test_observation_pairing.py -v
       - name: Compile Claude Code hook and outcome helpers
         run: python -m py_compile claude-code/ww_claude_code_gate.py claude-code/verify_and_label.py claude-code/deploy_health_label.py
       - name: Validate hook configuration
