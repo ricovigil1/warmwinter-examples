@@ -410,7 +410,8 @@ class ConcurrentProcessTests(unittest.TestCase):
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     env=env, text=True)
                 processes.append(process)
-            deadline = time.monotonic() + 30
+            # The limits only stop a hang: one slow processor needs about 30 seconds here.
+            deadline = time.monotonic() + 120
             while not all(path.exists() for path in ready):
                 self.assertLess(time.monotonic(), deadline, "processes did not start")
                 time.sleep(0.01)
@@ -419,7 +420,7 @@ class ConcurrentProcessTests(unittest.TestCase):
                 process.stdin.close()
                 process.stdin = None
             for process in processes:
-                output, errors = process.communicate(timeout=30)
+                output, errors = process.communicate(timeout=120)
                 # The unrepaired hook can raise here; the pairing assertion below
                 # is what reports the damage, so only stdout is asserted per process.
                 self.assertEqual(output, "", errors)
