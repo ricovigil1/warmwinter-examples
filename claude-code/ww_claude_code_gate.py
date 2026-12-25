@@ -293,15 +293,15 @@ def _record(identity, input_key, decision_id, decision_type):
         book = _load()
         if identity:
             held = book.get(identity)
-            if held is None:
-                if not decision_id:
-                    return
-                book[identity] = {"decision_id": decision_id, "type": decision_type,
-                                  "input": input_key, "at": time.time()}
-            elif held["decision_id"] != decision_id:
-                held["decision_id"] = None   # one identity, two judgments: use neither
-            else:
+            if held and held["input"] != input_key:
+                held["mixed"] = True         # one identity for two different calls: use neither
+            elif not decision_id or (held and [decision_id, decision_type] in held["decisions"]):
                 return
+            else:
+                # A hook that is installed twice judges one call twice. The result then
+                # arrives twice as well, so each decision takes one.
+                held = book.setdefault(identity, {"decisions": [], "input": input_key, "at": time.time()})
+                held["decisions"].append([decision_id, decision_type])
         elif decision_id and book.get(input_key) == decision_id:
             return                           # the Gate replayed the same decision
         elif (decision_id and input_key not in book and len(_open_markers(input_key)) == 1
@@ -319,9 +319,10 @@ def _claim(identity, input_key):
         book = _load()
         if identity:
             held = book.get(identity)
-            if held and held["decision_id"]:
-                del book[identity]
-                claimed = held["decision_id"], held["type"]
+            if held and not held.get("mixed"):
+                claimed = tuple(held["decisions"].pop(0))
+                if not held["decisions"]:
+                    del book[identity]
         else:
             markers = _open_markers(input_key)
             decision_id = book.pop(input_key, None)
@@ -394,13 +395,23 @@ def _load():
             book = json.load(state_file)
     except (FileNotFoundError, ValueError):
         return {}
-    return book if isinstance(book, dict) else {}
+    # Drop anything this version did not write, so that one odd entry cannot stop the rest.
+    return {k: v for k, v in book.items() if _sound(v)} if isinstance(book, dict) else {}
+
+
+def _sound(entry):
+    if isinstance(entry, str):
+        return True
+    return (isinstance(entry, dict) and isinstance(entry.get("at"), (int, float))
+            and isinstance(entry.get("input"), str)
+            and isinstance(entry.get("decisions"), list) and bool(entry["decisions"])
+            and all(isinstance(d, list) and len(d) == 2 for d in entry["decisions"]))
 
 
 def _save(book):
     expired = time.time() - IDENTITY_TTL_SECONDS
     book = {k: v for k, v in book.items()
-            if not isinstance(v, dict) or v.get("at", 0) >= expired}
+            if not isinstance(v, dict) or v["at"] >= expired}
     fd, partial = tempfile.mkstemp(prefix=os.path.basename(STATE) + ".",
                                    suffix=".tmp", dir=os.path.dirname(STATE))
     try:
@@ -416,13 +427,14 @@ def _save(book):
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "pre"
     # Observation is advisory: whatever goes wrong, print nothing on stdout, make no
-    # permission decision and exit 0.
+    # permission decision and exit 0. The SDK prints Gate verdicts, so those go to stderr.
     try:
-        event = json.load(sys.stdin)
-        if mode == "pre":
-            pre(event)
-        else:
-            post(event, failed=(mode == "failure"
-                                or event.get("hook_event_name") == "PostToolUseFailure"))
+        with contextlib.redirect_stdout(sys.stderr):
+            event = json.load(sys.stdin)
+            if mode == "pre":
+                pre(event)
+            else:
+                post(event, failed=(mode == "failure"
+                                    or event.get("hook_event_name") == "PostToolUseFailure"))
     except Exception as error:
         print(f"warmwinter observer skipped: {type(error).__name__}", file=sys.stderr)

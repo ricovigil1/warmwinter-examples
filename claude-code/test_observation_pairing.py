@@ -30,9 +30,11 @@ class FakeGate:
     def __init__(self):
         self.issued, self.reports = [], []
         self.down = self.reject_outcomes = False
-        self.same_id = None
+        self.same_id = self.verdict = None
 
     def decide(self, **kwargs):
+        if self.verdict:
+            print(self.verdict)
         if self.down:
             raise GateError()
         self.issued.append(self.same_id or f"d{len(self.issued) + 1}")
@@ -127,7 +129,7 @@ class PairingTests(unittest.TestCase):
         self.pre(call(use_id="later"))
         self.post(call(use_id="later"))
         self.assertEqual(self.gate.reports, [("d2", "success")])
-        self.assertEqual([v["decision_id"] for v in self.book().values()], ["d1"])
+        self.assertEqual([v["decisions"] for v in self.book().values()], [[["d1", "shell_cmd"]]])
 
     def test_call_the_gate_could_not_judge_takes_no_other_decision(self):
         self.pre(call(use_id="judged"))
@@ -145,7 +147,23 @@ class PairingTests(unittest.TestCase):
         self.post(call(use_id="b"))
         self.assertEqual(self.gate.reports, [("d1", "success"), ("d2", "success")])
 
-    def test_one_identity_with_two_judgments_reports_neither(self):
+    def test_call_judged_twice_gives_each_decision_one_result(self):
+        # The same hook in the user's settings and in the project's.
+        self.pre(call(use_id="a")), self.pre(call(use_id="a")), self.pre(call(use_id="b"))
+        self.post(call(use_id="b"))
+        for _ in range(3):
+            self.fail(call(use_id="a"))
+        self.assertEqual(self.gate.reports, [("d3", "success"), ("d1", "failure"), ("d2", "failure")])
+        self.assertEqual(self.book(), {})
+
+    def test_second_delivery_that_could_not_be_judged_keeps_the_first(self):
+        self.pre(call(use_id="a"))
+        self.gate.down = True
+        self.pre(call(use_id="a"))
+        self.post(call(use_id="a")), self.post(call(use_id="a"))
+        self.assertEqual(self.gate.reports, [("d1", "success")])
+
+    def test_one_identity_for_two_different_calls_reports_neither(self):
         self.pre(call(use_id="reused")), self.pre(call("ls", "reused"))
         self.post(call(use_id="reused")), self.post(call("ls", "reused"))
         self.assertEqual(self.gate.reports, [])
@@ -250,13 +268,27 @@ class PairingTests(unittest.TestCase):
         week_later = time.time() + 8 * 24 * 3600
         with patch.object(time, "time", return_value=week_later):
             self.pre(call(use_id="new"))
-        self.assertEqual([v["decision_id"] for v in self.book().values()], ["d2"])
+        self.assertEqual([v["decisions"] for v in self.book().values()], [[["d2", "shell_cmd"]]])
 
     def test_damaged_book_and_leftover_partial_write_do_not_stop_the_hook(self):
         self.state.write_text('{"id:trunc')
         (self.temp / "ww_gate_decisions.json.dead.tmp").write_text("{")
         self.pre(call(use_id="a")), self.post(call(use_id="a"))
         self.assertEqual(self.gate.reports, [("d1", "success")])
+
+    def test_odd_entries_in_the_book_do_not_stop_the_rest(self):
+        for entry in ({"decision_id": "d", "at": "yesterday"}, {"decisions": [["d", "t"]], "input": "x", "at": None},
+                      {"decisions": [], "input": "x", "at": 9e9}, {"decisions": ["d"], "input": "x", "at": 9e9}, {}, [], 7, None):
+            with self.subTest(entry=entry):
+                self.gate.issued.clear(), self.gate.reports.clear()
+                self.state.write_text(json.dumps({"id:odd": entry}))
+                self.assertEqual(self.pre(call(use_id="a")) + self.post(call(use_id="a")), "")
+                self.assertEqual(self.gate.reports, [("d1", "success")])
+                self.assertEqual(self.book(), {})
+
+    def test_what_the_sdk_prints_stays_off_stdout(self):
+        self.gate.verdict = "[warmwinter] ESCALATE"
+        self.assertIn("ESCALATE", self.pre(call(use_id="a")))   # run_hook checks stdout
 
     def test_blocked_replace_is_retried_then_abandoned_without_losing_the_book(self):
         real_replace, blocked = os.replace, [PermissionError(), PermissionError()]

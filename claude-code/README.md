@@ -43,7 +43,9 @@ from the snippet. Restart Claude Code. The updated hook ignores `WW_GATE_MODE`, 
 ## Matching results to decisions
 
 Each result is matched to its decision by session and `tool_use_id`, so identical
-calls that overlap keep their own decisions. If an event carries no
+calls that overlap keep their own decisions. If the hook is installed twice, for
+example for your user and in the project, every call is judged twice and each
+decision gets its own result. If an event carries no
 `tool_use_id`, the hook matches on tool name and input only while a single such
 call is open. Otherwise it reports nothing and the decision stays open. That
 includes later calls with the same input after one that never reported back.
