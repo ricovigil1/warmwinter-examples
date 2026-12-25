@@ -115,12 +115,12 @@ def main():
     # 2) merge the hooks into settings.json
     settings = json.loads(hooks_path.read_text()) if hooks_path.exists() else {}
     hooks = settings.setdefault("hooks", {})
-    for event in ("PreToolUse", "PostToolUse"):
+    for event, event_arg in (("PreToolUse", "pre"), ("PostToolUse", "post"),
+                             ("PostToolUseFailure", "failure")):
         arr = hooks.setdefault(event, [])
         if _has_ours(arr):
             plan.append(f"{hooks_path.name}: {event} hook already present — leaving it")
             continue
-        event_arg = "pre" if event == "PreToolUse" else "post"
         arr.append(_hook_entry(py, event_arg))
         plan.append(f"{hooks_path.name}: add {event} hook")
 

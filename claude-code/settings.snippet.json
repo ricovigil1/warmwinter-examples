@@ -16,6 +16,14 @@
           { "type": "command", "command": "python /ABS/PATH/ww_claude_code_gate.py post" }
         ]
       }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|WebFetch|WebSearch",
+        "hooks": [
+          { "type": "command", "command": "python /ABS/PATH/ww_claude_code_gate.py failure" }
+        ]
+      }
     ]
   }
 }
