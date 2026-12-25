@@ -84,7 +84,7 @@ class PairingTests(unittest.TestCase):
         return self.run_hook("post", json.dumps(
             {**event, "hook_event_name": "PostToolUse", "tool_response": response}))
 
-    def fail(self, event, interrupted=False, mode="failure"):
+    def report_failure(self, event, interrupted=False, mode="failure"):
         # The documented PostToolUseFailure shape: no tool_response, top-level error.
         return self.run_hook(mode, json.dumps(
             {**event, "hook_event_name": "PostToolUseFailure",
@@ -119,7 +119,7 @@ class PairingTests(unittest.TestCase):
     def test_repeated_callback_before_the_other_result_takes_nothing(self):
         first, second = call(use_id="a"), call(use_id="b")
         self.pre(first), self.pre(second)
-        self.post(second), self.post(second), self.fail(second)
+        self.post(second), self.post(second), self.report_failure(second)
         self.assertEqual(self.gate.reports, [("d2", "success")])
         self.post(first)
         self.assertEqual(self.gate.reports, [("d2", "success"), ("d1", "success")])
@@ -152,7 +152,7 @@ class PairingTests(unittest.TestCase):
         self.pre(call(use_id="a")), self.pre(call(use_id="a")), self.pre(call(use_id="b"))
         self.post(call(use_id="b"))
         for _ in range(3):
-            self.fail(call(use_id="a"))
+            self.report_failure(call(use_id="a"))
         self.assertEqual(self.gate.reports, [("d3", "success"), ("d1", "failure"), ("d2", "failure")])
         self.assertEqual(self.book(), {})
 
@@ -174,14 +174,14 @@ class PairingTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.gate.issued.clear(), self.gate.reports.clear()
                 self.pre(call(use_id=f"a-{mode}")), self.pre(call(use_id=f"b-{mode}"))
-                self.fail(call(use_id=f"a-{mode}"), mode=mode)
-                self.fail(call(use_id=f"a-{mode}"), mode=mode)
+                self.report_failure(call(use_id=f"a-{mode}"), mode=mode)
+                self.report_failure(call(use_id=f"a-{mode}"), mode=mode)
                 self.post(call(use_id=f"b-{mode}"))
                 self.assertEqual(self.gate.reports, [("d1", "failure"), ("d2", "success")])
 
     def test_interrupted_call_stays_open(self):
         self.pre(call(use_id="a"))
-        self.fail(call(use_id="a"), interrupted=True)
+        self.report_failure(call(use_id="a"), interrupted=True)
         self.assertEqual(self.gate.reports, [])
         self.assertEqual(self.book(), {})
 
@@ -189,7 +189,7 @@ class PairingTests(unittest.TestCase):
         self.pre(call(use_id="a"))
         self.post(call(use_id="a"), "Exit code 1")
         self.assertEqual(self.gate.reports, [])
-        self.fail(call(use_id="a"))
+        self.report_failure(call(use_id="a"))
         self.assertEqual(self.gate.reports, [("d1", "failure")])
 
     def test_deferred_types_stay_open_on_both_result_events(self):
@@ -198,7 +198,7 @@ class PairingTests(unittest.TestCase):
             for use_id in ("a", "b", "c"):
                 self.pre(call(push, use_id))
         self.post(call(push, "a"))
-        self.fail(call(push, "b"))
+        self.report_failure(call(push, "b"))
         self.post(call("echo rewritten", "c"))   # input rewritten after PreToolUse
         self.assertEqual(self.gate.reports, [])
 
