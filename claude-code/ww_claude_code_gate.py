@@ -3,7 +3,12 @@
 
 PreToolUse records an advisory Gate judgment and emits no permission decision.
 PostToolUse reports a tool result or leaves the decision open for a later caller
-report. Claude Code owns the permission flow.
+report; PostToolUseFailure reports a failed call. Claude Code owns the permission
+flow.
+
+A result is matched to its decision by session and tool_use_id. Without that
+identity it is matched by tool name and input, only while one such call is open.
+When the match is uncertain, the decision stays open and nothing is reported.
 
 See settings.snippet.json for the hook configuration. Set WARMWINTER_API_KEY
 and optionally WARMWINTER_BASE_URL (defaults to https://api.warmwinter.io).
@@ -15,12 +20,26 @@ import json
 import hashlib
 import tempfile
 import subprocess
+import time
+import contextlib
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 # the published SDK: `pip install warmwinter`
 from warmwinter import WarmWinter, WarmWinterError
 
 STATE = os.path.join(tempfile.gettempdir(), "ww_gate_decisions.json")
 DOMAIN = "agent_ops"
+
+# Bounded waits: hook bookkeeping must never stall the user's tool call.
+LOCK_WAIT_SECONDS = 5.0
+REPLACE_WAIT_SECONDS = 1.0
+# A denied or cancelled call never reports back. Its identity entry can be dropped
+# by age because no other call can claim it.
+IDENTITY_TTL_SECONDS = 7 * 24 * 3600
 
 # These types use a later CI, merge check, or health result. Leave the decision
 # open because a tool-exit report would consume the outcome slot. The legacy
@@ -168,8 +187,21 @@ def classify(tool_name: str, tool_input: dict):
     return "tool_call", "medium", 0.75
 
 
-def _key(tool_name, tool_input):
-    return hashlib.sha1((tool_name + json.dumps(tool_input, sort_keys=True)).encode()).hexdigest()[:16]
+def _key(tool_name, tool_input, session_id=None):
+    """Hash of what was invoked: the only join for events that carry no identity."""
+    body = tool_name + json.dumps(tool_input, sort_keys=True)
+    if session_id:
+        body = json.dumps(session_id) + body
+    return hashlib.sha1(body.encode()).hexdigest()[:16]
+
+
+def _identity(event):
+    """Book key for this one invocation, or None when the event has no tool_use_id."""
+    use_id = event.get("tool_use_id")
+    if not isinstance(use_id, str) or not use_id:
+        return None
+    scoped = json.dumps([event.get("session_id"), use_id])
+    return "id:" + hashlib.sha256(scoped.encode()).hexdigest()
 
 
 def _ww():
@@ -186,6 +218,12 @@ def pre(event):
     if _no_key():
         return
     tool_name, tool_input = event["tool_name"], event.get("tool_input", {})
+    identity = _identity(event)
+    input_key = _key(tool_name, tool_input, event.get("session_id"))
+    if identity is None:
+        # Before asking the Gate: a call it never judged still counts as open, so
+        # its result cannot be credited to an earlier decision.
+        _mark_open(input_key)
     decision_type, stakes, conf = classify(tool_name, tool_input)
     # Attach the commit SHA so a later CI or health report can join the decision.
     # idempotency_key on the SHA makes a re-push of the same commit replay, not double-open.
@@ -194,39 +232,44 @@ def pre(event):
     ctx = {"tool": tool_name, "mode": "shadow"}
     if sha:
         ctx["commit_sha"] = sha
+    decision_id = None
     try:
-        d = _ww().decide(
+        decision_id = _ww().decide(
             domain=DOMAIN, decision_type=decision_type, stated_confidence=conf,
             stakes=stakes, candidate_action=tool_name, context=ctx,
             idempotency_key=(f"{decision_type}:{sha}" if sha else None),
             on_ungrounded="escalate",   # ask Gate for an escalate verdict when ungrounded
-        )
+        ).decision_id
     except WarmWinterError:
-        return
-
+        pass
     # Keep the decision ID for PostToolUse outcome reporting.
-    book = _load()
-    book[_key(tool_name, tool_input)] = d.decision_id
-    _save(book)
+    _record(identity, input_key, decision_id, decision_type)
 
 
-def post(event):
+def post(event, failed=False):
     if _no_key():
         return
     tool_name, tool_input = event["tool_name"], event.get("tool_input", {})
-    book = _load()
-    decision_id = book.pop(_key(tool_name, tool_input), None)
-    _save(book)
-    if not decision_id:
+    resp = event.get("tool_response", {})
+    if not failed and isinstance(resp, str):
+        # Claude Code documents a string here as a failed call's error text. Do not
+        # call it a success; leave the decision for PostToolUseFailure.
+        return
+    claimed = _claim(_identity(event),
+                     _key(tool_name, tool_input, event.get("session_id")))
+    if not claimed:
+        return
+    decision_id, judged_type = claimed
+    # An abort is not a result of the action: leave that decision open.
+    if failed and event.get("is_interrupt"):
         return
     # Leave deferred decisions open for a later caller report by commit SHA.
     # Reporting tool exit here would use the outcome slot.
     decision_type, _, _ = classify(tool_name, tool_input)
-    if decision_type in STRONG_LABEL_TYPES:
+    if decision_type in STRONG_LABEL_TYPES or judged_type in STRONG_LABEL_TYPES:
         return
     # Report the immediate tool response as a weak caller outcome.
-    resp = event.get("tool_response", {})
-    errored = bool(resp.get("error")) if isinstance(resp, dict) else False
+    errored = failed or (bool(resp.get("error")) if isinstance(resp, dict) else False)
     try:
         _ww().outcome(decision_id, "failure" if errored else "success",
                       observed={"label_strength": "weak", "source": "tool_exit"})
@@ -234,21 +277,164 @@ def post(event):
         pass
 
 
+# ── the pending-decision book ────────────────────────────────────────────────────
+# Each hook event is its own process and calls overlap, so every read-modify-write
+# of the book holds an OS lock (released by the OS if the process dies) and replaces
+# the file atomically. It holds hashes, decision IDs, types and times only.
+#
+#   "id:<sha256>" -> {...}       one invocation, matched by session and tool_use_id
+#   "<sha1>"      -> decision ID  a call without identity, while it is the only one
+#
+# Calls without identity also leave one empty marker file each, so that two open
+# calls with the same input are seen as ambiguous even if neither could be judged.
+
+def _record(identity, input_key, decision_id, decision_type):
+    with _locked():
+        book = _load()
+        if identity:
+            held = book.get(identity)
+            if held and held["input"] != input_key:
+                held["mixed"] = True         # one identity for two different calls: use neither
+            elif not decision_id or (held and [decision_id, decision_type] in held["decisions"]):
+                return
+            else:
+                # A hook that is installed twice judges one call twice. The result then
+                # arrives twice as well, so each decision takes one.
+                held = book.setdefault(identity, {"decisions": [], "input": input_key, "at": time.time()})
+                held["decisions"].append([decision_id, decision_type])
+        elif decision_id and book.get(input_key) == decision_id:
+            return                           # the Gate replayed the same decision
+        elif (decision_id and input_key not in book and len(_open_markers(input_key)) == 1
+              and not _identified_open(book, input_key)):
+            book[input_key] = decision_id
+        elif book.pop(input_key, None) is None:
+            return
+        _save(book)
+
+
+def _claim(identity, input_key):
+    """Take the (decision ID, type) this result belongs to, or None if uncertain."""
+    claimed = None
+    with _locked():
+        book = _load()
+        if identity:
+            held = book.get(identity)
+            if held and not held.get("mixed"):
+                claimed = tuple(held["decisions"].pop(0))
+                if not held["decisions"]:
+                    del book[identity]
+        else:
+            markers = _open_markers(input_key)
+            decision_id = book.pop(input_key, None)
+            if decision_id and len(markers) == 1 and not _identified_open(book, input_key):
+                claimed = decision_id, None
+            if markers:
+                os.remove(markers[0])
+        _save(book)
+    return claimed
+
+
+def _identified_open(book, input_key):
+    """Whether a call that does carry identity is also open for this input."""
+    return any(isinstance(v, dict) and v.get("input") == input_key for v in book.values())
+
+
+def _mark_open(input_key):
+    with contextlib.suppress(OSError):
+        os.makedirs(STATE + ".open", exist_ok=True)
+        name = f"{input_key}.{os.urandom(8).hex()}"
+        with open(os.path.join(STATE + ".open", name), "x"):
+            pass
+
+
+def _open_markers(input_key):
+    try:
+        names = os.listdir(STATE + ".open")
+    except FileNotFoundError:
+        return []
+    return [os.path.join(STATE + ".open", n) for n in names
+            if n.startswith(input_key + ".")]
+
+
+@contextlib.contextmanager
+def _locked():
+    """Exclusive lock on the book. Raises OSError rather than wait without limit."""
+    fd = os.open(STATE + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        if os.name == "nt":
+            _retry(lambda: msvcrt.locking(fd, msvcrt.LK_NBLCK, 1), LOCK_WAIT_SECONDS)
+            try:
+                yield
+            finally:
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            _retry(lambda: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB), LOCK_WAIT_SECONDS)
+            yield                            # closing the descriptor releases it
+    finally:
+        os.close(fd)
+
+
+def _retry(operation, seconds):
+    """Run an operation that another process can briefly block, for a bounded time."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            return operation()
+        except (PermissionError, BlockingIOError):
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.01)
+
+
 # ── Claude Code hook plumbing ────────────────────────────────────────────────────
 def _load():
+    # Only a missing or damaged book reads as empty. Any other error propagates, so
+    # that a book which cannot be read is never overwritten.
     try:
         with open(STATE) as state_file:
-            return json.load(state_file)
-    except Exception:
+            book = json.load(state_file)
+    except (FileNotFoundError, ValueError):
         return {}
+    # Drop anything this version did not write, so that one odd entry cannot stop the rest.
+    return {k: v for k, v in book.items() if _sound(v)} if isinstance(book, dict) else {}
+
+
+def _sound(entry):
+    if isinstance(entry, str):
+        return True
+    return (isinstance(entry, dict) and isinstance(entry.get("at"), (int, float))
+            and isinstance(entry.get("input"), str)
+            and isinstance(entry.get("decisions"), list) and bool(entry["decisions"])
+            and all(isinstance(d, list) and len(d) == 2 for d in entry["decisions"]))
 
 
 def _save(book):
-    with open(STATE, "w") as state_file:
-        json.dump(book, state_file)
+    expired = time.time() - IDENTITY_TTL_SECONDS
+    book = {k: v for k, v in book.items()
+            if not isinstance(v, dict) or v["at"] >= expired}
+    fd, partial = tempfile.mkstemp(prefix=os.path.basename(STATE) + ".",
+                                   suffix=".tmp", dir=os.path.dirname(STATE))
+    try:
+        with os.fdopen(fd, "w") as state_file:
+            json.dump(book, state_file)
+        # Windows refuses the replace while a scanner or reader holds the target.
+        _retry(lambda: os.replace(partial, STATE), REPLACE_WAIT_SECONDS)
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(partial)
 
 
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "pre"
-    event = json.load(sys.stdin)
-    (pre if mode == "pre" else post)(event)
+    # Observation is advisory: whatever goes wrong, print nothing on stdout, make no
+    # permission decision and exit 0. The SDK prints Gate verdicts, so those go to stderr.
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            event = json.load(sys.stdin)
+            if mode == "pre":
+                pre(event)
+            else:
+                post(event, failed=(mode == "failure"
+                                    or event.get("hook_event_name") == "PostToolUseFailure"))
+    except Exception as error:
+        print(f"warmwinter observer skipped: {type(error).__name__}", file=sys.stderr)
