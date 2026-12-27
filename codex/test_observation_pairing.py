@@ -141,8 +141,8 @@ class CallsWithIdTests(HookTestCase):
 
     def test_command_that_outlives_its_turn_reports_in_a_later_one(self):
         # A later poll sends the first call's event: its own ID, but the turn of the poll.
-        self.pre(call("long", turn="t1")), self.pre(call("next", turn="t2"))
-        self.post(call("long", turn="t2")), self.post(call("next", turn="t2"), FAILED)
+        self.pre(shell("make", "long", turn="t1")), self.pre(call("next", turn="t2"))
+        self.post(shell("make", "long", turn="t2")), self.post(call("next", turn="t2"), FAILED)
         self.assertEqual(self.gate.reports, [("d1", "success"), ("d2", "failure")])
 
     def test_repeated_and_late_callbacks_take_nothing_else(self):
@@ -160,13 +160,13 @@ class CallsWithIdTests(HookTestCase):
         self.assertEqual(self.open_decisions(), ["d1"])
 
     def test_interrupt_is_no_result_and_a_background_command_can_still_report(self):
-        self.pre(call("a"))
+        self.pre(shell("make", "a"))
         # The Interrupt event names no call. It is not registered, and harmless if it were.
         interrupt = {"session_id": "s1", "turn_id": "t1", "hook_event_name": "Interrupt"}
         self.run_hook("post", json.dumps(interrupt))
         self.pre(call("b", turn="t2")), self.post(call("b", turn="t2"))
         self.assertEqual(self.gate.reports, [("d2", "success")])
-        self.post(call("a", turn="t2"))
+        self.post(shell("make", "a", turn="t2"))
         self.assertEqual(self.gate.reports, [("d2", "success"), ("d1", "success")])
 
     def test_call_the_gate_could_not_judge_takes_no_other_decision(self):
@@ -208,12 +208,16 @@ class CallsWithIdTests(HookTestCase):
                 self.assertEqual(self.gate.reports, [])
 
     def test_id_that_comes_back_does_not_pick_up_the_older_result(self):
-        first, second = call("x"), call("x", "b.txt", turn="t2")
-        self.pre(first), self.post(first)
-        self.pre(second)
-        self.post(first)                         # the first result once more
-        self.post(second, FAILED)
-        self.assertEqual(self.gate.reports, [("d1", "success"), ("d2", "failure")])
+        # Also with the same input: only a shell command can report in a later turn.
+        for path in ("b.txt", "a.txt"):
+            with self.subTest(second_input=path):
+                self.forget()
+                first, second = call("x", session=path), call("x", path, session=path, turn="t2")
+                self.pre(first), self.post(first)
+                self.pre(second)
+                self.post(first)                 # the first result once more
+                self.post(second, FAILED)
+                self.assertEqual(self.gate.reports, [("d1", "success"), ("d2", "failure")])
 
     def test_result_with_rewritten_input_still_has_its_id(self):
         self.pre(call("a", "a.txt"))

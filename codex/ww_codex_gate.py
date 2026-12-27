@@ -41,6 +41,8 @@ REPLACE_WAIT_SECONDS = 1.0
 # one it keeps identical calls from being credited, so its marker is dropped sooner.
 KEEP_ENTRY_SECONDS = 7 * 24 * 3600
 KEEP_MARKER_SECONDS = 24 * 3600
+# Only these can outlive their turn. Codex sends their result without the exit status.
+SHELL_TOOLS = ("Bash", "exec_command")
 # Legacy name for types left open for a later caller report.
 STRONG_LABEL_TYPES = {"git_push", "deploy"}
 
@@ -85,7 +87,7 @@ def _head_sha(cwd: str | None) -> str | None:
 def classify(tool_name: str, tool_input: dict) -> tuple[str, str, float]:
     if tool_name in ("apply_patch", "Edit", "Write"):
         return "file_edit", "low", 0.8
-    if tool_name in ("Bash", "exec_command"):
+    if tool_name in SHELL_TOOLS:
         command = _command(tool_input)
         segments = _segments(command)
         if any(_git_subcommand(segment) == "push" for segment in segments):
@@ -121,7 +123,7 @@ def _digest(*parts: object) -> str:
 def _keys(event: dict) -> tuple[str | None, str, str]:
     """Digests of the call (None without a tool_use_id), of what it invokes and of its turn."""
     session, use_id = event.get("session_id"), event.get("tool_use_id")
-    # Without the turn: a command that outlives its turn reports under a later turn_id.
+    # Without the turn: a shell command that outlives its turn reports under a later turn_id.
     identity = "id-" + _digest(session, use_id) if use_id and isinstance(use_id, str) else None
     input_key = "input-" + _digest(session, event.get("tool_name"), event.get("tool_input"))
     return identity, input_key, _digest(event.get("turn_id"))
@@ -156,9 +158,10 @@ def _claim(event: dict) -> list | None:
         book = _load()
         if identity:
             held = book.get(identity)
-            # A result can name a later turn or a rewritten input. If both differ, the ID came
-            # back for another call and this is a result of the earlier one.
-            if not held or (held["call"] != turn and held["input"] != input_key):
+            # A result can name a rewritten input, and that of a shell command a later turn.
+            # Otherwise the ID came back for another call and this is a result of the earlier one.
+            later = event.get("tool_name") in SHELL_TOOLS and held and held["input"] == input_key
+            if not held or (held["call"] != turn and not later):
                 return None
             claimed = held["decisions"].pop(0) if held["decisions"] else None
             if held["call"] and not held["decisions"]:
@@ -322,7 +325,7 @@ def _outcome(tool_name: str, response: object) -> str | None:
         return "failure" if failed else "success"
     # Codex sends the output of a shell command as plain text and leaves out its exit status,
     # also when the command failed. The text of other tools is sent only on success.
-    if response is None or tool_name in ("Bash", "exec_command"):
+    if response is None or tool_name in SHELL_TOOLS:
         return None
     return "success"
 
